@@ -83,6 +83,21 @@
 
   <h2 class="cx-title cx-subtitle">Claude Code et Mistral Vibe</h2>
 
+  <!-- ── Lot 15 : Claude Code dans le lab, sans jeton à copier ───────────── -->
+  <section class="cx-card" aria-labelledby="cx-lab">
+    <h2 id="cx-lab" class="cx-h2">Dans votre espace de travail du lab</h2>
+    <p>
+      Le bouton ouvre, dans votre espace du lab, une conversation avec Claude Code (l'extension officielle
+      d'Anthropic, avec votre abonnement), reliée à la spécification ouverte
+      @if (state.savedId(); as sid) { (<strong>{{ specName(sid) }}</strong>) }. App Builder y remet lui-même un
+      jeton « Conception dans le lab » (lire et modifier, cette spécification seulement, 1 jour) ; la
+      conversation s'ouvre d'elle-même dans l'autre onglet.
+    </p>
+    <p class="cx-mute">Si un projet est ouvert dans votre espace, il sera fermé (lab-admin vous le demandera).</p>
+    @if (!state.savedId()) { <p class="cx-mute">Ouvrez ou enregistrez d'abord une spécification depuis l'accueil.</p> }
+    <div><app-concevoir part="both" [specId]="state.savedId()" /></div>
+  </section>
+
   <!-- ── Jeton tout juste créé : montré une seule fois ───────────────────── -->
   @if (fresh(); as t) {
     <section class="cx-card cx-fresh" role="alert" aria-labelledby="cx-fresh-title">

@@ -1,0 +1,29 @@
+@if (part() !== 'status') {
+  <button type="button" [class]="buttonClass()" data-testid="concevoir"
+          (click)="click()" [disabled]="conc.busy() || !specId()"
+          [title]="specId() ? 'Ouvre VS Code dans votre espace du lab, relié à cette spécification' : 'Enregistrez d’abord la spécification'">
+    Concevoir avec Claude Code
+  </button>
+}
+@if (part() !== 'button' && shown()) {
+  @let s = conc.state();
+  <div class="cc-status ed-note" [class.ed-error]="isError()" [class.cc-ok]="s.phase === 'linked'"
+       role="status" aria-live="polite" data-testid="concevoir-etat" [attr.data-phase]="s.phase">
+    <p>{{ s.message }}</p>
+    @if (s.revokeFailed) {
+      <p class="cc-warn">Le jeton n'a pas pu être révoqué : révoquez « Conception dans le lab » dans la page
+        <a routerLink="/ia">Intelligence artificielle</a>.</p>
+    }
+    <div class="cc-actions">
+      @if (s.phase === 'waiting' && s.labAdminUrl) {
+        <a class="ed-btn" [href]="s.labAdminUrl" target="_blank" rel="noopener">Aucun onglet ? Ouvrir lab-admin</a>
+      }
+      @if (s.phase === 'timeout' || s.phase === 'failed') {
+        <button type="button" class="ed-btn" (click)="click()" [disabled]="conc.busy() || !specId()">Réessayer</button>
+      }
+      @if (s.phase !== 'waiting') {
+        <button type="button" class="ed-btn" (click)="conc.dismiss()">Fermer</button>
+      }
+    </div>
+  </div>
+}

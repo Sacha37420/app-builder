@@ -217,13 +217,21 @@ du lab). [C] constaté, [D] déduit.
 - [x] Un vrai Claude Code relié par `--mcp-config` lit une spec et y applique une opération
 **Vérifié le :** 2026-11-11 — Claude Code 2.1.322 de l'hôte (abonnement du propriétaire, avec son accord), `--mcp-config` sur le `.mcp.json` proposé par la page (jeton lu dans `APP_BUILDER_MCP_TOKEN`), `--strict-mcp-config`, jeton d'essai d'`e2edev` limité à la spec 22 puis révoqué : `lire_index` puis `appliquer_operations` → « 1 champ ajouté à Livre », visible dans `patch_applications` (mode `ops`) ; `/mcp__app-builder__verifier 22` : relecture complète, corrections vérifiées par `essayer_operations`, rien d'appliqué sans accord. Il a relevé que les consignes ne décrivaient pas `query_params` : ligne ajoutée au prompt, mise en service.
 
-## Lot 15 — Claude Code ouvert depuis App Builder, dans le lab   ·   statut : à faire
+## Lot 15 — Claude Code ouvert depuis App Builder, dans le lab   ·   statut : en cours
 **Objectif :** un bouton « Concevoir avec Claude Code » ouvre une conversation avec le Claude Code de l'utilisateur, dans le lab, déjà reliée à sa spec.
 **Tâches :**
-- [ ] Chantier moteur (régime chantier) : espace de travail sans projet, pose du jeton MCP d'App Builder avec l'accord de l'utilisateur — à cadrer après le lot 14
+- [x] Chantier `claude-code-app-builder` cadré : contrat v3 (conversation dans VS Code de l'espace, disposition « conversation » avec l'extension officielle Claude Code d'Anthropic et l'abonnement de l'utilisateur ; jeton remis par le navigateur du titulaire ; ouverture par lab-admin) ; secteurs moteur, espace, lab-admin et App Builder
+- [x] Bouton « Concevoir avec Claude Code » dans la barre de l'accueil (spec enregistrée) et dans la page « Intelligence artificielle » ; état sous la barre (hors du menu replié en mobile)
+- [x] Au clic, dans l'ordre du contrat (I5) : `window.open('/lab-admin/concevoir/<id>', '_blank', 'noopener')` en synchrone, jeton « Conception dans le lab » (`ecrire`, 1 jour, lié à la spec), puis remise (I3)
+- [x] Remise (I3) : scrutation de `/ws/<uid>/_chat/api/app-builder-token` toutes les 2 s, 180 s au plus, par `fetch` même origine sans `Authorization` (pas de `HttpClient`, `/ws/` hors de `tokenBases()`) ; `POST` une fois prêt ; jeton gardé dans la fermeture de la fonction seulement, oublié après `204` (message « Relié : la conversation avec Claude s'ouvre dans l'autre onglet »)
+- [x] Révocation du jeton neuf dans tout cas d'échec (`set: true`, 409, autre réponse, délai dépassé), et au mieux à la fermeture de l'onglet pendant l'attente (`keepalive`)
+- [x] Fenêtre bloquée : indiscernable avec `noopener` (toujours `null`) ; la scrutation part de toute façon, un lien « Aucun onglet ? Ouvrir lab-admin » est offert pendant l'attente, et le message du délai dépassé cite la cause probable
+- [ ] Mise en service, avec le moteur, l'image d'espace et lab-admin du même chantier
 **Tests à passer avant de clore le lot :**
-- [ ] Contrat du chantier écrit ; parcours réel bout en bout
-**Vérifié le :**
+- [x] `npx ng build` sans erreur ; tests backend existants verts (backend inchangé)
+- [x] Navigateur réel, récepteur simulé sur la même origine : chaque ligne du tableau d'I3 (401, 502, 503, coupure réseau, mode projet, autre spec, prêt, `set: true`), `204`, `409`, 403/400/404/500/coupure au `POST`, délai dépassé ; jeton révoqué constaté ; aucun `Authorization` vers `/ws/`
+- [ ] Parcours réel bout en bout (test transverse du chantier) : bouton → lab-admin → conversation Claude Code dans VS Code → `/mcp__app-builder__concevoir <id>` → opération appliquée après accord
+**Vérifié le :** 2026-12-04 (secteur app-builder du chantier, contrat v3, hors mise en service) — `ESSAI_SRC=<clone> bash chantiers/tests/essai.sh app-builder` : 271 tests OK (backend inchangé) ; `npx ng build` sans erreur (avertissements de budget de style déjà présents). Navigateur réel (Chromium du runner, conteneur jetable sans réseau) contre la page buildée et un faux serveur sur la même origine (faux Keycloak, fausse API des jetons, faux récepteur, fausse page lab-admin) : 97 contrôles verts — ordre `window.open` → `POST /api/mcp-tokens/` exact → `/ws/` constaté côté page ; la page a vu coupure réseau, 401, 502, 503, coupure, 200 projet, 200 autre spec, 200 prêt, à 2 s d'intervalle, puis `POST` → `204`, jeton non révoqué et absent du stockage et du DOM ; `set: true`, `409`, 403/400/404/500/coupure au `POST` et délai dépassé (179 s, 89 scrutations) : jeton révoqué ; uid hors format : ni onglet ni jeton ; aucun `Authorization` vers `/ws/` (côté page et côté serveur) ; `/ia` à 390 px. Non éprouvé : le parcours réel avec le moteur, l'espace et lab-admin du chantier.
 
 ## Mise en service — chantier « failles » (2026-11-01)
 Les mentions « non déployé » ci-dessus datent d'avant cette mise en service. Image construite pendant

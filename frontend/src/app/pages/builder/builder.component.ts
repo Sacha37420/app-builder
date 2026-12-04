@@ -4,12 +4,13 @@ import { BuilderStateService } from '../../core/builder-state.service';
 import { BuilderApiService } from '../../core/builder-api.service';
 import { SpecSummaryComponent } from '../../shared/spec-summary/spec-summary.component';
 import { AiChatComponent } from '../../shared/ai-chat/ai-chat.component';
+import { ConcevoirComponent } from '../../shared/concevoir/concevoir.component';
 import { AppSpec } from '../../models/app-spec.model';
 
 @Component({
   selector: 'app-builder',
   standalone: true,
-  imports: [RouterLink, SpecSummaryComponent, AiChatComponent],
+  imports: [RouterLink, SpecSummaryComponent, AiChatComponent, ConcevoirComponent],
   templateUrl: './builder.component.html',
   styleUrl: './builder.component.scss',
 })

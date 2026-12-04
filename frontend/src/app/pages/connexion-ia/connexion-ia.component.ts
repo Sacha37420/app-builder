@@ -1,4 +1,4 @@
-import { Component, computed, inject, OnInit, signal } from '@angular/core';
+import { Component, computed, effect, inject, OnInit, signal, untracked } from '@angular/core';
 import { DatePipe } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import { BuilderApiService } from '../../core/builder-api.service';
@@ -6,6 +6,8 @@ import { BuilderStateService } from '../../core/builder-state.service';
 import { AiProvider, AiProviderSettings, AppSpec, McpInfo, McpScope, McpToken } from '../../models/app-spec.model';
 import { AiSettingsService, MESSAGE_JETON_ABONNEMENT } from '../../core/ai-settings.service';
 import { val } from '../../core/form-utils';
+import { ConcevoirComponent } from '../../shared/concevoir/concevoir.component';
+import { ConceptionService } from '../../core/conception.service';
 
 const JETON = '<JETON>';
 
@@ -22,7 +24,7 @@ const JETON = '<JETON>';
 @Component({
   selector: 'app-connexion-ia-page',
   standalone: true,
-  imports: [DatePipe],
+  imports: [DatePipe, ConcevoirComponent],
   templateUrl: './connexion-ia.component.html',
   styleUrl: './connexion-ia.component.scss',
 })
@@ -30,6 +32,13 @@ export class ConnexionIaPageComponent implements OnInit {
   private api = inject(BuilderApiService);
   state = inject(BuilderStateService);
   ai = inject(AiSettingsService);
+  private conc = inject(ConceptionService);
+
+  /** Lot 15 : la liste montre le jeton « Conception dans le lab » (actif ou révoqué) dès l'issue connue. */
+  private readonly afterConception = effect(() => {
+    const phase = this.conc.state().phase;
+    if (phase !== 'idle' && phase !== 'waiting') untracked(() => this.refresh());
+  });
 
   // ── Fournisseurs (lot 13) ──
   /** Saisie en cours, par fournisseur : jamais gardée, vidée après l'envoi au coffre. */
