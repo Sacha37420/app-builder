@@ -153,7 +153,7 @@ du lab). [C] constaté, [D] déduit.
 **Tâches :**
 - [ ] Ⓟ Avec un compte GitHub humain : spécification → « Lancer la construction » → projet créé avec `FEUILLE_DE_ROUTE.md` et `CAHIER_DES_CHARGES.md` greffés → déployé
 - [x] `tokenBases()` (API d'App Builder seule, `core/env.ts`) et `core/token-scope.ts` dans l'intercepteur ; `pkceMethod: 'S256'` ; `redirect-uri.ts` aligné sur lab-admin ; ports liés à `${LAB_BIND_ADDR:-127.0.0.1}` (chantier « failles », I1/I2)
-- [ ] Thème sombre vérifié
+- [x] Thème sombre vérifié (2026-12-04, navigateur réel, `e2edev`, 9 pages à 1280 et 390 px : aucune zone claire, aucun défilement horizontal, aucune erreur console) ; `--text-faint` relevé dans les deux thèmes (contraste 2,1–2,5 → ≥ 4,3)
 **Tests à passer avant de clore le lot :**
 - [ ] Le projet créé passe `validate-app.sh --quality-only` et se déploie
 **Vérifié le :** 2026-11-01 — gabarit front : `npx ng build` sans erreur — non déployé (PKCE côté Keycloak posé par l'architecte après déploiement). Mis en service le 2026-11-01 (section suivante).
@@ -170,7 +170,7 @@ du lab). [C] constaté, [D] déduit.
 - [x] Remise : cahier sans troncature, empreinte `sha256` (liste, détail, kit, ligne du cahier), tests de lot dérivés des règles d'accès et des transitions
 - [x] Mise en service et parcours en navigateur réel (2026-11-11, compte `e2edev`)
 - [ ] Ⓟ Un vrai appel Claude et Mistral avec outils depuis le chat (clé au coffre du propriétaire)
-- [ ] Claude Code relié par MCP depuis un espace de travail (`claude mcp add …` de `/connexion-ia`), un tour lecture + application
+- [x] Claude Code relié par MCP depuis un espace de travail, un tour lecture + application — prouvé par le lot 15 (essai du propriétaire avec son compte Claude, ordinateur et téléphone, 2026-12-04)
 **Tests à passer avant de clore le lot :**
 - [x] `python manage.py test api.tests.MetamodeleSerialiseurTests api.tests.MetamodelePatchTests api.tests.VerifierTests api.tests.MigrationMetamodeleV2Tests` (forme v2, migration sans perte)
 - [x] `python manage.py test api.tests.OperationsTests api.tests.OperationsEnregistrementTests api.tests.LectureTests`
