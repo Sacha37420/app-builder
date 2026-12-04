@@ -1,0 +1,12 @@
+// Lot 15 — tokens Foyer uniquement.
+:host { display: contents; }
+.cc-status {
+  display: flex; flex-direction: column; gap: var(--space-2);
+  margin: var(--space-2) var(--space-3); overflow-wrap: anywhere;
+  p { margin: 0; }
+  code { font-family: var(--font-mono); }
+}
+.cc-ok { border-color: var(--success); background: var(--success-tint); }
+.cc-warn { color: var(--danger); }
+.cc-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.cc-actions a.ed-btn { text-decoration: none; }

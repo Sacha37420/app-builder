@@ -30,6 +30,8 @@
       <a class="btn-toolbar btn-nav" routerLink="/pipelines">Pipelines</a>
       <a class="btn-toolbar btn-nav" routerLink="/preview">Livrables</a>
       <span class="toolbar-sep"></span>
+      <!-- Lot 15 : VS Code dans l'espace du lab, relié à cette spec (enregistrée). -->
+      <app-concevoir part="button" [specId]="state.savedId()" />
       <button class="btn-toolbar" (click)="newApp()">&#43; Nouveau</button>
       <button class="btn-toolbar" (click)="toggleAppList()">
         &#128193; Mes apps ({{ savedApps().length }})
@@ -41,6 +43,9 @@
       }
     </div>
   </div>
+
+  <!-- État de « Concevoir avec Claude Code » (hors du menu replié en mobile). -->
+  <app-concevoir part="status" [specId]="state.savedId()" />
 
   <!-- ── Liste des apps sauvegardées ────────────────────────────────── -->
   @if (showAppList()) {
