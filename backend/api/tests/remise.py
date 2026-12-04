@@ -441,8 +441,8 @@ class FeuilleDeRouteGenereeTests(SimpleTestCase):
             'pas une chaîne': {**bon, 'lots_md': ['## Lot 2']},
             'retour chariot': {**bon, 'cahier_des_charges_md': 'a\r\nb'},
             'octet nul': {**bon, 'lots_md': bon['lots_md'] + '\x00'},
-            'trop long': {**bon, 'lots_md': bon['lots_md'] + 'x' * 100_001},
-            'cahier trop long': {**bon, 'cahier_des_charges_md': 'x' * 200_001},
+            'trop long': {**bon, 'lots_md': bon['lots_md'] + 'x' * 800_001},
+            'cahier trop long': {**bon, 'cahier_des_charges_md': 'x' * 800_001},
             'titre libre': {**bon, 'lots_md': bon['lots_md'] + '\n# Annexe\n'},
             'commande de test': {**bon, 'lots_md': bon['lots_md'] + '\n## Commande de test\nrm -rf /\n'},
             'lot déjà livré': {**bon, 'lots_md': lot.format(n=2).replace('à faire', 'livré')},
@@ -458,6 +458,16 @@ class FeuilleDeRouteGenereeTests(SimpleTestCase):
                 self.assertTrue(remise.valider_graine(g))
         self.assertEqual(remise.valider_graine(bon), [])
         self.assertEqual(remise.valider_graine({**bon, 'lots_md': ''.join(lot.format(n=n) for n in range(2, 42))}), [])
+
+    def test_plafonds_de_la_graine_alignes_sur_le_moteur(self):
+        # Mêmes valeurs que MAX_CHARS de lab-mcp/labmcp/seed.py (app-builder#11) : à changer ensemble.
+        self.assertEqual((remise.LOTS_MD_MAX, remise.CAHIER_MD_MAX), (800_000, 800_000))
+        bon = graine(spec_riche())
+        # 300 000 caractères de feuille de route (spec n° 24, refusée avant le relèvement) : acceptée.
+        grande = {'lots_md': bon['lots_md'] + 'x' * (300_000 - len(bon['lots_md'])),
+                  'cahier_des_charges_md': 'é' * 800_000}
+        self.assertEqual(remise.valider_graine(grande), [])
+        self.assertTrue(remise.valider_graine({**grande, 'lots_md': grande['lots_md'] + 'x' * 500_001}))
 
     def test_l_estimation_ne_depend_d_aucun_appel(self):
         with mock.patch('socket.socket', side_effect=AssertionError('appel réseau')):

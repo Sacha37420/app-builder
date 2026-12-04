@@ -22,9 +22,12 @@ import unicodedata
 from . import conformite
 from .budget import LOT_BUDGET_JETONS, estimer_jetons
 
-# Règles du moteur sur la graine (contrat du chantier « app-builder-lab », I2).
-LOTS_MD_MAX = 100_000
-CAHIER_MD_MAX = 200_000
+# Règles du moteur sur la graine (contrat du chantier « app-builder-lab », I2) : mêmes valeurs que
+# `MAX_CHARS` de lab-mcp/labmcp/seed.py. Relevées à 800 000 le 2026-12-05 (app-builder#11) : une spec
+# de 49 modèles et 203 routes donnait 300 000 caractères de feuille de route. Ce qui protège un agent
+# est la taille de chaque lot (LOT_BUDGET_JETONS) et LOTS_MAX, pas ce plafond global.
+LOTS_MD_MAX = 800_000
+CAHIER_MD_MAX = 800_000
 LOTS_MAX = 40
 PREMIER_LOT = 2
 TITRE_DE_LOT = re.compile(r'^## Lot ([0-9]+) — .+·[ \t\n\r\f\v]*statut : à faire[ \t\n\r\f\v]*$')
