@@ -1,0 +1,368 @@
+"""Chantier modal-ia, secteur D — moteur « modal » du chat (contrat I5, v4).
+
+Aucun appel réseau : oauth-hub (I1.5) et l'endpoint Modal sont remplacés par un faux
+`requests.post` qui aiguille d'après l'URL. Les jetons de l'utilisateur sont de vrais RS256
+(socle.Base). Ce qui est vérifié :
+- un tour d'outil complet par le moteur `modal` (mêmes outils, mêmes messages `tool`) ;
+- la clé est redemandée à oauth-hub avec le jeton de l'utilisateur, à CHAQUE appel ;
+- pas de `model` dans la requête (I3 v4), aucune redirection suivie ;
+- `ai_not_ready` (409 + `manage_url`), `ai_budget`, `ai_not_allowed`, `ai_warming`,
+  `ai_timeout`, `ai_unavailable`, `ai_bad_response` — jamais 500 ;
+- la borne de 6 appels ;
+- aucun secret (clé Modal, jeton, URL) dans les réponses ni dans les journaux ;
+- Claude, Mistral, Albert et le coffre ne changent pas.
+"""
+import json
+import logging
+from types import SimpleNamespace
+from unittest import mock
+
+import requests
+from django.test import override_settings
+
+from api import budget
+from api.ia import boucle, modal
+from api.models import PatchApplication
+
+from .ia import OP_VALIDE, doubler_i3
+from .socle import Base, _spec_complete
+
+__all__ = ['ModalChatTests', 'ModalErreursTests', 'ModalReglagesTests']
+
+HUB = 'http://faux-hub:8000'
+CLE_URL = f'{HUB}/api/ai/app-builder/key'
+BASE_MODAL = 'https://alice--lab-app-builder-chat.modal.run'
+CHAT_URL = BASE_MODAL + '/v1/chat/completions'
+KEY_ID = 'wk-IDENTIFIANT-SECRET'
+KEY_SECRET = 'ws-SECRET-DE-PROXY-NE-PAS-VOIR'
+CLE_OK = {'app': 'app-builder', 'auth_scheme': 'modal-proxy', 'key_id': KEY_ID, 'key_secret': KEY_SECRET,
+          'endpoints': {'chat': BASE_MODAL}}
+
+
+class Resp:
+    def __init__(self, status, body=None, text=''):
+        self.status_code = status
+        self._body = body
+        self.text = text or (json.dumps(body) if body is not None else '')
+
+    def json(self):
+        if self._body is None:
+            raise ValueError('pas de JSON')
+        return self._body
+
+
+def rep(contenu='', appels=(), fin=None):
+    message = {'role': 'assistant', 'content': contenu}
+    if appels:
+        message['tool_calls'] = [{'id': i, 'type': 'function', 'function': {'name': n, 'arguments': a}}
+                                 for i, n, a in appels]
+    return Resp(200, {'choices': [{'message': message, 'finish_reason': fin or ('tool_calls' if appels else 'stop')}],
+                      'usage': {'prompt_tokens': 50, 'completion_tokens': 10}})
+
+
+class FauxReseau:
+    """Aiguille les `requests.post` : oauth-hub (clé) d'un côté, Modal de l'autre.
+    Chaque réponse est un `Resp` ou une exception ; une liste vide ⇒ appel de trop."""
+
+    def __init__(self, modal_reps=(), hub_reps=None):
+        self.modal = list(modal_reps)
+        self.hub = hub_reps            # None ⇒ CLE_OK à chaque demande
+        self.appels = []
+
+    def __call__(self, url, **kw):
+        self.appels.append((url, json.loads(json.dumps(kw, default=str))))
+        if url == CLE_URL:
+            if self.hub is None:
+                return Resp(200, CLE_OK)
+            r = self.hub.pop(0)
+        elif url == CHAT_URL:
+            if not self.modal:
+                raise AssertionError('appel Modal de trop')
+            r = self.modal.pop(0)
+        else:
+            raise AssertionError(f'URL inattendue : {url}')
+        if isinstance(r, Exception):
+            raise r
+        return r
+
+    def vers(self, url):
+        return [kw for u, kw in self.appels if u == url]
+
+
+class Horloge:
+    """Temps simulé pour le module modal : `sleep` avance l'horloge, sans attendre."""
+
+    def __init__(self):
+        self.t = 1000.0
+        self.sommeils = []
+
+    def monotonic(self):
+        return self.t
+
+    def sleep(self, s):
+        self.sommeils.append(s)
+        self.t += s
+
+
+@override_settings(LAB_AI_APP='app-builder', LAB_AI_OAUTH_HUB_URL=HUB, LAB_AI_WAIT_S=90)
+class _ModalBase(Base):
+
+    def setUp(self):
+        super().setUp()
+        self.doublees = doubler_i3(self)
+        self.alice = self.client_de('alice')
+        # Des clés au coffre ne changent rien au moteur `modal` (et inversement).
+        self.coffre('alice', claude='cle-de-alice', mistral='cle-mistral-de-alice')
+        resp = self.alice.post('/api/apps/', _spec_complete(), format='json')
+        self.assertEqual(resp.status_code, 201, resp.content)
+        self.app_id = resp.json()['id']
+        self.corps = {'app_id': self.app_id, 'provider': 'modal', 'model': 'modal-code',
+                      'messages': [{'role': 'user', 'content': 'Une boutique'}]}
+
+    def chat(self, reseau, horloge=None, client=None, **corps):
+        horloge = horloge or Horloge()
+        with mock.patch.object(modal.http_requests, 'post', side_effect=reseau), \
+                mock.patch.object(modal, 'time', SimpleNamespace(monotonic=horloge.monotonic, sleep=horloge.sleep)), \
+                self.assertLogs(level='DEBUG') as journal:
+            logging.getLogger('api').info('début du tour')     # assertLogs exige au moins une ligne
+            resp = (client or self.alice).post('/api/chat/', {**self.corps, **corps}, format='json')
+        self.journal = '\n'.join(journal.output)
+        return resp
+
+    def sans_secret(self, resp):
+        tout = resp.content.decode() + '\n' + self.journal
+        for secret in (KEY_ID, KEY_SECRET, BASE_MODAL, HUB, 'modal.run', 'faux-hub',
+                       self.alice._credentials['HTTP_AUTHORIZATION'].split()[1]):
+            self.assertNotIn(secret, tout)
+
+
+# ═══ Tour d'outils ══════════════════════════════════════════════════════════════
+
+class ModalChatTests(_ModalBase):
+
+    def test_un_tour_d_outil_avec_un_faux_endpoint(self):
+        reseau = FauxReseau([
+            rep('', [('m1', 'lire_elements', json.dumps({'section': 'modeles', 'noms': ['Produit']}))]),
+            rep('', [('m2', 'proposer_operations', json.dumps({'operations': [OP_VALIDE]}))]),
+            rep('Le prix est proposé.'),
+        ])
+        resp = self.chat(reseau)
+        self.assertEqual(resp.status_code, 200, resp.content)
+        d = resp.json()
+        self.assertEqual((d['provider'], d['model']), ('modal', 'modal-code'))
+        self.assertEqual(d['content'], 'Le prix est proposé.')
+        self.assertEqual(d['proposal']['operations'], [OP_VALIDE])
+        self.assertEqual(d['usage']['calls'], 3)
+        self.assertFalse(PatchApplication.objects.filter(app_id=self.app_id).exists())
+
+        # Clé : redemandée à CHAQUE appel, avec le jeton de l'utilisateur, corps vide, sans redirection.
+        cles = reseau.vers(CLE_URL)
+        self.assertEqual(len(cles), 3)
+        jeton = self.alice._credentials['HTTP_AUTHORIZATION']
+        for kw in cles:
+            self.assertEqual(kw['headers'], {'Authorization': jeton})
+            self.assertNotIn('json', kw)
+            self.assertNotIn('data', kw)
+            self.assertIs(kw['allow_redirects'], False)
+
+        # Modal : en-têtes du proxy, pas de `model`, mêmes outils que Mistral/Albert.
+        appels = reseau.vers(CHAT_URL)
+        self.assertEqual(len(appels), 3)
+        for kw in appels:
+            self.assertIs(kw['allow_redirects'], False)
+            self.assertEqual((kw['headers']['Modal-Key'], kw['headers']['Modal-Secret']), (KEY_ID, KEY_SECRET))
+            self.assertNotIn('Authorization', kw['headers'])
+            self.assertNotIn('model', kw['json'])
+            self.assertLessEqual(kw['json']['max_tokens'], 4_096)
+        p1 = appels[0]['json']
+        self.assertEqual(p1['tool_choice'], 'auto')
+        self.assertEqual({t['function']['name'] for t in p1['tools']},
+                         {'lire_elements', 'proposer_operations', 'proposer_choix', 'verifier_spec'})
+        self.assertEqual(p1['messages'][0]['role'], 'system')
+        p2 = appels[1]['json']['messages']
+        self.assertEqual(p2[-2]['role'], 'assistant')
+        self.assertEqual(p2[-2]['tool_calls'][0]['id'], 'm1')
+        self.assertEqual((p2[-1]['role'], p2[-1]['tool_call_id'], p2[-1]['name']), ('tool', 'm1', 'lire_elements'))
+        self.assertIn('Produit', p2[-1]['content'])
+        self.sans_secret(resp)
+
+    def test_arguments_illisibles_rendus_au_modele(self):
+        reseau = FauxReseau([rep('', [('m1', 'lire_elements', '{pas du json')]), rep('Pardon.')])
+        resp = self.chat(reseau)
+        self.assertEqual(resp.status_code, 200, resp.content)
+        self.assertEqual(resp.json()['content'], 'Pardon.')
+        dernier = reseau.vers(CHAT_URL)[1]['json']['messages'][-1]
+        self.assertEqual((dernier['role'], dernier['tool_call_id']), ('tool', 'm1'))
+        self.assertIn('illisibles', dernier['content'])
+
+    def test_au_plus_six_appels_par_tour(self):
+        reseau = FauxReseau([rep('', [(f'l{i}', 'lire_elements', json.dumps({'section': 'modeles', 'noms': []}))])
+                             for i in range(10)])
+        resp = self.chat(reseau)
+        self.assertEqual(resp.status_code, 200, resp.content)
+        d = resp.json()
+        self.assertEqual(len(reseau.vers(CHAT_URL)), boucle.MAX_APPELS)
+        self.assertEqual(len(reseau.vers(CLE_URL)), boucle.MAX_APPELS)
+        self.assertEqual(d['usage']['calls'], 6)
+        self.assertIn("limite d'étapes", d['content'])
+
+    def test_modele_qui_demarre_503_puis_reponse(self):
+        horloge = Horloge()
+        reseau = FauxReseau([Resp(503), Resp(503), rep('Prêt.')])
+        resp = self.chat(reseau, horloge)
+        self.assertEqual(resp.status_code, 200, resp.content)
+        self.assertEqual(resp.json()['content'], 'Prêt.')
+        self.assertEqual(horloge.sommeils, [1.0, 2.0])
+        self.assertEqual(len(reseau.vers(CLE_URL)), 1)     # une clé par appel du modèle, pas par essai
+
+    def test_panne_apres_un_premier_appel_termine_le_tour(self):
+        reseau = FauxReseau([rep('', [('o1', 'proposer_operations', json.dumps({'operations': [OP_VALIDE]}))]),
+                             Resp(500, text=f'erreur interne {KEY_SECRET}')])
+        resp = self.chat(reseau)
+        self.assertEqual(resp.status_code, 200, resp.content)
+        d = resp.json()
+        self.assertEqual(d['proposal']['operations'], [OP_VALIDE])
+        self.assertIn("Le service d'IA est indisponible", d['content'])
+        self.sans_secret(resp)
+
+    def test_contexte_trop_long_refuse_par_le_modele(self):
+        reseau = FauxReseau([Resp(400, text="This model's maximum context length is 32768 tokens")])
+        resp = self.chat(reseau)
+        self.assertEqual(resp.status_code, 413, resp.content)
+        self.assertEqual(resp.json()['code'], 'context_too_large')
+
+
+# ═══ Erreurs : forme uniforme, jamais 500 ══════════════════════════════════════
+
+class ModalErreursTests(_ModalBase):
+
+    def attendre(self, resp, statut, code, lien):
+        self.assertEqual(resp.status_code, statut, resp.content)
+        d = resp.json()
+        self.assertEqual(d['code'], code)
+        self.assertTrue(d['detail'])
+        if lien:
+            self.assertEqual(d['manage_url'], '/oauth-hub/ai?app=app-builder')
+        else:
+            self.assertNotIn('manage_url', d)
+        self.sans_secret(resp)
+
+    def test_ia_non_activee_ai_not_ready_avec_lien(self):
+        reseau = FauxReseau(hub_reps=[Resp(409, {'code': 'not_ready', 'state': None, 'manage_url': '/oauth-hub/ai',
+                                                 'detail': "L'IA de cette application n'est pas activée pour ce compte."})])
+        resp = self.chat(reseau)
+        self.attendre(resp, 409, 'ai_not_ready', True)
+        self.assertEqual(reseau.vers(CHAT_URL), [])       # rien n'est parti vers Modal
+        self.assertNotEqual(resp.json()['code'], 'key_not_configured')
+
+    def test_service_chat_absent_de_l_activation(self):
+        reseau = FauxReseau(hub_reps=[Resp(200, {**CLE_OK, 'endpoints': {'image': BASE_MODAL}})])
+        self.attendre(self.chat(reseau), 409, 'ai_not_ready', True)
+
+    def test_budget_atteint(self):
+        reseau = FauxReseau(hub_reps=[Resp(409, {'code': 'budget_reached', 'cost_month_usd': 28.4, 'cap_usd': 28})])
+        self.attendre(self.chat(reseau), 409, 'ai_budget', True)
+
+    def test_refus_d_oauth_hub(self):
+        self.attendre(self.chat(FauxReseau(hub_reps=[Resp(403, {'code': 'forbidden'})])), 403, 'ai_not_allowed', False)
+
+    def test_oauth_hub_en_panne_ou_injoignable(self):
+        for r in (Resp(500), Resp(409, {'code': 'busy'}), Resp(200, {'key_id': KEY_ID}),
+                  requests.ConnectionError(f'Max retries exceeded with url: {CLE_URL}')):
+            with self.subTest(r=type(r).__name__):
+                self.attendre(self.chat(FauxReseau(hub_reps=[r])), 502, 'ai_unavailable', False)
+
+    def test_aucune_redirection_suivie(self):
+        reseau = FauxReseau(hub_reps=[Resp(302, None)])
+        self.attendre(self.chat(reseau), 502, 'ai_unavailable', False)
+        self.assertEqual(len(reseau.appels), 1)
+        reseau = FauxReseau([Resp(307, None)])
+        self.attendre(self.chat(reseau), 502, 'ai_unavailable', False)
+        self.assertEqual(len(reseau.vers(CHAT_URL)), 1)
+
+    def test_modele_qui_ne_demarre_pas(self):
+        horloge = Horloge()
+        reseau = FauxReseau([Resp(503)] * 40)
+        resp = self.chat(reseau, horloge)
+        self.attendre(resp, 503, 'ai_warming', False)
+        self.assertLessEqual(max(horloge.sommeils), 10.0)
+        self.assertLessEqual(sum(horloge.sommeils), boucle.HORLOGE_S)
+
+    def test_delai_depasse(self):
+        reseau = FauxReseau([requests.Timeout(f'Read timed out: {CHAT_URL}')])
+        self.attendre(self.chat(reseau), 504, 'ai_timeout', False)
+
+    def test_modal_injoignable_ou_refuse(self):
+        for r in (requests.ConnectionError(f'Max retries: {CHAT_URL}'), Resp(401), Resp(403), Resp(500)):
+            with self.subTest(r=r):
+                self.attendre(self.chat(FauxReseau([r])), 502, 'ai_unavailable', False)
+
+    def test_reponse_illisible(self):
+        for r in (Resp(200, None, text='<html>'), Resp(200, {'choices': []}), Resp(200, ['x']),
+                  Resp(200, {'choices': [{'message': {'content': 12}}]}),
+                  Resp(200, {'choices': [{'message': {'content': '', 'tool_calls': ['x']}}]})):
+            with self.subTest(r=r.text):
+                self.attendre(self.chat(FauxReseau([r])), 502, 'ai_bad_response', False)
+
+    def test_aucun_secret_dans_la_trace(self):
+        """Une erreur levée pendant une exception `requests` ne la garde pas en cause visible."""
+        import traceback
+        with mock.patch.object(modal.http_requests, 'post',
+                               side_effect=requests.ConnectionError(f'url: {CLE_URL} {KEY_SECRET}')):
+            try:
+                modal.cle('un-jeton')
+            except modal.LabAIError as exc:
+                trace = ''.join(traceback.format_exception(exc))
+            else:
+                self.fail('LabAIError attendue')
+        self.assertNotIn(KEY_SECRET, trace)
+        self.assertNotIn('faux-hub', trace)
+
+
+# ═══ Réglages : le moteur est proposé, sans clé ; le coffre ne change pas ═══════
+
+class ModalReglagesTests(_ModalBase):
+
+    def test_reglages_proposent_modal_sans_champ_de_cle(self):
+        d = self.alice.get('/api/ai-settings/').json()
+        par_id = {p['id']: p for p in d['providers']}
+        self.assertEqual(list(par_id), ['claude', 'mistral', 'albert', 'modal'])
+        m = par_id['modal']
+        self.assertTrue(m['configured'])
+        self.assertFalse(m['key_required'])
+        self.assertEqual(m['manage_url'], '/oauth-hub/ai?app=app-builder')
+        self.assertEqual(m['default_model'], 'modal-code')
+        self.assertEqual([x['id'] for x in m['models']], ['modal-code'])
+        for p in ('claude', 'mistral', 'albert'):
+            self.assertNotIn('key_required', par_id[p])
+        # Choisir le moteur `modal` est permis, comme les autres.
+        r = self.alice.put('/api/ai-settings/', {'provider': 'modal'}, format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(r.json()['preferences']['provider'], 'modal')
+
+    def test_coffre_inchange(self):
+        self.assertEqual(set(self.alice.get('/api/ai-keys/').json()),
+                         {'claude_key_configured', 'mistral_key_configured', 'albert_key_configured'})
+        r = self.alice.put('/api/ai-keys/', {'modal_key': 'x'}, format='json')
+        self.assertEqual(r.status_code, 400)
+        r = self.alice.put('/api/ai-keys/', {'None': 'x'}, format='json')
+        self.assertEqual(r.status_code, 400)
+
+    def test_choix_par_defaut_inchange_sans_cle(self):
+        bob = self.client_de('bob')
+        self.assertEqual(bob.get('/api/ai-settings/').json()['preferences']['provider'], 'claude')
+        self.assertEqual(self.alice.get('/api/ai-settings/').json()['preferences']['provider'], 'claude')
+
+    def test_catalogue_et_estimation(self):
+        cat = self.alice.get('/api/models/').json()
+        self.assertEqual(cat['providers']['modal']['default'], 'modal-code')
+        est = self.alice.post('/api/chat/estimate/', self.corps, format='json').json()['context']
+        self.assertEqual((est['provider'], est['model'], est['context_window']), ('modal', 'modal-code', 32_768))
+        self.assertTrue(est['fits'])
+        self.assertEqual(budget.sortie(budget.modele('modal')), 4_096)
+
+    def test_lab_ai_json_declare_un_service_chat(self):
+        from pathlib import Path
+        d = json.loads((Path(__file__).resolve().parent.parent.parent / 'lab-ai.json').read_text())
+        self.assertEqual(d['provider'], 'modal')
+        self.assertEqual([(s['name'], s['kind']) for s in d['services']], [('chat', 'chat')])

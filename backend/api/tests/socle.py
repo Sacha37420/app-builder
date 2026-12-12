@@ -168,6 +168,25 @@ class SerrureTests(Base):
             with self.subTest(jeton=nom):
                 self.assertEqual(self.avec(tok).get('/api/me/').status_code, 403)
 
+    def test_jeton_sans_exp_refuse(self):
+        # PyJWT ne vérifie `exp` que s'il est présent : un jeton bien signé
+        # mais sans échéance est refusé.
+        claims = {'preferred_username': 'alice', 'azp': CLIENT_ID, 'groups': ['developers'],
+                  'email': 'alice@ssolab.local'}
+        tok = jwt.encode(claims, _RSA, algorithm='RS256')
+        self.assertEqual(self.avec(tok).get('/api/me/').status_code, 403)
+        self.assertEqual(self.client_de('alice').get('/api/me/').status_code, 200)
+
+    def test_cle_de_signature_introuvable_refus_pas_500(self):
+        # `kid` absent du JWKS (ou JWKS injoignable) : PyJWKClientError, qui
+        # n'hérite pas d'InvalidTokenError, doit donner un refus.
+        class _SansCle:
+            def get_signing_key_from_jwt(self, token):
+                raise jwt.PyJWKClientError('Unable to find a signing key')
+        with mock.patch.object(KeycloakJWTAuthentication, '_get_jwks_client',
+                               classmethod(lambda cls: _SansCle())):
+            self.assertEqual(self.client_de('alice').get('/api/me/').status_code, 403)
+
     def test_jeton_sans_email_refuse(self):
         # Toute la propriété des données repose sur l'email : un jeton sans
         # email posséderait les spécifications dont owner_email est vide.

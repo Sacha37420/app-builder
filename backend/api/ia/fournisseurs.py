@@ -186,6 +186,13 @@ def appeler_openai(provider: str, cle: str, fiche: dict, systeme_stable: str, sy
             raise ErreurFournisseur(502, f'Quota du fournisseur {nom} atteint : réessayez dans quelques instants.') from exc
         raise ErreurFournisseur(502, f'L’appel au fournisseur {nom} a échoué. Vérifiez votre clé ou réessayez.') from exc
 
+    return reponse_openai(donnees, choix, message)
+
+
+def reponse_openai(donnees: dict, choix: dict, message: dict) -> Reponse:
+    """Réponse `chat/completions` (compatible OpenAI) → `Reponse`. Commun à Mistral, Albert et
+    Modal (api/ia/modal.py) : `arguments` illisibles ⇒ appel marqué `illisible`, rendu au
+    modèle en erreur par la boucle."""
     contenu = message.get('content') or ''
     if isinstance(contenu, list):     # contenu en morceaux (certains modèles)
         contenu = ''.join(p.get('text', '') for p in contenu if isinstance(p, dict))

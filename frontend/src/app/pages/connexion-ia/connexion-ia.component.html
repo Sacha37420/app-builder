@@ -32,7 +32,9 @@
         <article class="cx-provider" [class.cx-provider-active]="p.id === ai.provider()" [attr.aria-label]="p.label">
           <div class="cx-provider-head">
             <h3 class="cx-h3">{{ p.label }}</h3>
-            @if (p.configured) {
+            @if (p.key_required === false) {
+              <span class="cx-badge">sans clé — votre compte Modal</span>
+            } @else if (p.configured) {
               <span class="cx-badge cx-ok">✓ clé enregistrée</span>
             } @else {
               <span class="cx-badge">aucune clé</span>
@@ -44,6 +46,12 @@
             }
           </div>
           <p class="cx-mute">{{ p.help }}</p>
+          @if (p.key_required === false) {
+          <div class="cx-secret">
+            <a class="ed-btn ed-primary cx-link" [href]="p.manage_url ?? '/oauth-hub/ai?app=app-builder'">Activer l'IA</a>
+            <span class="cx-mute">Activation, mise à jour et consommation du mois : page « Mes IA » d'oauth-hub.</span>
+          </div>
+          } @else {
           <div class="cx-secret">
             <label class="cx-key">
               <span class="sr-only">Clé {{ p.label }}</span>
@@ -62,6 +70,7 @@
               <button type="button" class="ed-btn" (click)="saveKey(p, true)" [disabled]="keyBusy() !== null">Retirer</button>
             }
           </div>
+          }
           <label class="ed-field">Modèle par défaut
             <select (change)="setDefaultModel(p.id, $event)">
               @for (m of p.models; track m.id) {

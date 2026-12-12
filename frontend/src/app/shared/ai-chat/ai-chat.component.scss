@@ -523,6 +523,10 @@
   color: var(--danger);
   font-size: 0.82rem;
 }
+.chat-error-link {
+  display: inline-flex; align-items: center; min-height: 44px; margin-left: 0.5rem;
+  color: var(--accent); font-weight: 600;
+}
 
 // ── Jauge de contexte ──────────────────────────────────────────────────────────
 .models-ko { margin: 0; padding: 0 0.75rem 0.5rem; font-size: 0.72rem; color: var(--text-mute); }

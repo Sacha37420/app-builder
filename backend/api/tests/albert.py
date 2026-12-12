@@ -171,7 +171,7 @@ class AlbertTests(_ChatBase):
         with mock.patch.object(catalogue.http_requests, 'get') as get:
             d = bob.get('/api/models/').json()
         get.assert_not_called()
-        self.assertEqual(sorted(d['providers']), ['albert', 'claude', 'mistral'])
+        self.assertEqual(sorted(d['providers']), ['albert', 'claude', 'mistral', 'modal'])   # modal : I5, sans clé
 
     def test_modele_inconnu_d_albert_reste_prudent(self):
         fiche = budget.modele('albert', 'modele-jamais-vu')
@@ -189,9 +189,10 @@ class PreferencesIATests(_ChatBase):
 
     def test_etat_sans_jamais_de_cle(self):
         d = self.alice.get('/api/ai-settings/').json()
-        self.assertEqual([p['id'] for p in d['providers']], ['claude', 'mistral', 'albert'])
+        self.assertEqual([p['id'] for p in d['providers']], ['claude', 'mistral', 'albert', 'modal'])
         etats = {p['id']: p['configured'] for p in d['providers']}
-        self.assertEqual(etats, {'claude': True, 'mistral': True, 'albert': False})
+        # modal (I5) : aucune clé au coffre, toujours proposé ; oauth-hub juge au premier appel.
+        self.assertEqual(etats, {'claude': True, 'mistral': True, 'albert': False, 'modal': True})
         self.assertNotIn('cle-de-alice', json.dumps(d))
         self.assertNotIn('cle-mistral-de-alice', json.dumps(d))
         # Sans choix enregistré : le premier fournisseur qui a une clé, son modèle par défaut.
@@ -234,4 +235,4 @@ class PreferencesIATests(_ChatBase):
         bob = self.client_de('bob')
         d = bob.get('/api/ai-settings/').json()
         self.assertEqual(d['preferences']['provider'], 'claude')
-        self.assertFalse(any(p['configured'] for p in d['providers']))
+        self.assertFalse(any(p['configured'] for p in d['providers'] if p.get('key_required', True)))

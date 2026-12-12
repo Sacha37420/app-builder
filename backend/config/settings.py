@@ -170,6 +170,23 @@ VAULT_ENCRYPTION_KEY = config('VAULT_ENCRYPTION_KEY')
 ANTHROPIC_API_KEY = config('ANTHROPIC_API_KEY', default='')
 MISTRAL_API_KEY   = config('MISTRAL_API_KEY',   default='')
 
+# ── IA du lab (Modal, par oauth-hub) — api/lab_ai.py, contrat modal-ia I3/I5 ──
+# Moteur « modal » du chat (api/ia/modal.py) : la clé de l'environnement Modal de
+# l'UTILISATEUR est demandée à oauth-hub avec son propre jeton (azp app-builder).
+# Le compte de service (<app>-admin) ne sert qu'à `manage.py enregistrer_ia` ; à défaut
+# de LAB_AI_SERVICE_CLIENT_*, on reprend le client compagnon que create-app-client.sh
+# écrit déjà dans le .env (KEYCLOAK_ADMIN_CLIENT_ID/SECRET).
+LAB_AI_APP = config('LAB_AI_APP', default=KEYCLOAK_CLIENT_ID)
+LAB_AI_OAUTH_HUB_URL = config('LAB_AI_OAUTH_HUB_URL', default='http://oauth-hub-backend:8000')
+# (`or` et non `default=` : une ligne présente mais vide dans le .env doit aussi retomber.)
+LAB_AI_SERVICE_CLIENT_ID = (config('LAB_AI_SERVICE_CLIENT_ID', default='')
+                            or config('KEYCLOAK_ADMIN_CLIENT_ID', default=''))
+LAB_AI_SERVICE_CLIENT_SECRET = (config('LAB_AI_SERVICE_CLIENT_SECRET', default='')
+                                or config('KEYCLOAK_ADMIN_CLIENT_SECRET', default=''))
+LAB_AI_KEYCLOAK_TOKEN_URL = config('LAB_AI_KEYCLOAK_TOKEN_URL', default='')
+LAB_AI_WAIT_S = config('LAB_AI_WAIT_S', default=90, cast=int)
+LAB_AI_TIMEOUT_S = config('LAB_AI_TIMEOUT_S', default=120, cast=int)
+
 TEMPLATES = [
     {
         'BACKEND': 'django.template.backends.django.DjangoTemplates',

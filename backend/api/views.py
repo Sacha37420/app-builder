@@ -9,6 +9,8 @@ from rest_framework.views import APIView
 from . import budget, conformite, patching
 from .ia import catalogue as catalogue_ia
 from .ia import boucle, fournisseurs
+from .ia import modal as modal_ia
+from .lab_ai import LabAIError
 from .models import AiKeyVault, AppSpec, PatchApplication
 from .serializers import AppSpecSerializer
 
@@ -118,8 +120,8 @@ class ChatEstimateView(APIView):
 
 # ── Coffre des clés d'API (contrat « failles », I3) ───────────────────────────
 
-# Un champ de coffre par fournisseur (`budget.FOURNISSEURS[...]['champ']`).
-_VAULT_FIELDS = {f['champ']: p for p, f in budget.FOURNISSEURS.items()}
+# Un champ de coffre par fournisseur à clé (`budget.FOURNISSEURS[...]['champ']`) ; `modal` n'en a pas.
+_VAULT_FIELDS = {f['champ']: p for p, f in budget.FOURNISSEURS.items() if f.get('champ')}
 _KEY_MAX_LEN = 512
 
 
@@ -129,7 +131,7 @@ def cle_du_coffre(email: str, provider: str) -> str:
     if not coffre:
         return ''
     f = budget.FOURNISSEURS.get(provider)
-    return (getattr(coffre, f['champ'], '') if f else '') or ''
+    return (getattr(coffre, f['champ'], '') if f and f.get('champ') else '') or ''
 
 
 class AiKeysView(APIView):
@@ -196,7 +198,10 @@ class AiSettingsView(APIView):
     def _etat(self, email: str, modeles: dict | None = None) -> dict:
         modeles = modeles or self._modeles(email)
         coffre = AiKeyVault.objects.filter(owner_email=email).first()
-        configures = {p: bool(coffre and getattr(coffre, f['champ'])) for p, f in budget.FOURNISSEURS.items()}
+        # `modal` : rien au coffre ; « configuré » veut dire « proposé » — c'est oauth-hub qui dit,
+        # au premier appel, si l'IA est activée pour ce compte (ai_not_ready + lien sinon).
+        configures = {p: (bool(coffre and getattr(coffre, f['champ'])) if f.get('champ') else True)
+                      for p, f in budget.FOURNISSEURS.items()}
         choisis = coffre.preferred_models if coffre and isinstance(coffre.preferred_models, dict) else {}
         par_fournisseur = {}
         for p in budget.FOURNISSEURS:
@@ -205,11 +210,17 @@ class AiSettingsView(APIView):
             par_fournisseur[p] = m if isinstance(m, str) and m in ids else budget.MODELE_PAR_DEFAUT[p]
         prefere = coffre.preferred_provider if coffre else ''
         if not budget.fournisseur_existe(prefere):
-            prefere = next((p for p, ok in configures.items() if ok), 'claude')
+            # Choix par défaut inchangé : le premier fournisseur dont une clé est au coffre.
+            prefere = next((p for p, ok in configures.items() if ok and budget.avec_cle(p)), 'claude')
+        fournisseurs_ = []
+        for p, f in budget.FOURNISSEURS.items():
+            ligne = {'id': p, 'label': f['label'], 'help': f['aide'], 'configured': configures[p],
+                     'default_model': budget.MODELE_PAR_DEFAUT[p], 'models': modeles[p]}
+            if not f.get('champ'):
+                ligne.update(key_required=False, manage_url=modal_ia.manage_url())
+            fournisseurs_.append(ligne)
         return {
-            'providers': [{'id': p, 'label': f['label'], 'help': f['aide'], 'configured': configures[p],
-                           'default_model': budget.MODELE_PAR_DEFAUT[p], 'models': modeles[p]}
-                          for p, f in budget.FOURNISSEURS.items()],
+            'providers': fournisseurs_,
             'preferences': {'provider': prefere, 'models': par_fournisseur},
             'lot_budget_tokens': budget.LOT_BUDGET_JETONS,
         }
@@ -246,12 +257,22 @@ class AiSettingsView(APIView):
         return Response(self._etat(request.user.email, modeles))
 
 
+def _erreur_ia(exc: LabAIError) -> Response:
+    """Forme uniforme d'un échec de l'IA du lab (contrat modal-ia I3) — jamais 500."""
+    corps = {'code': f'ai_{exc.code}', 'detail': exc.detail}
+    if exc.manage_url:
+        corps['manage_url'] = exc.manage_url
+    return Response(corps, status=exc.status)
+
+
 class AIChatView(APIView):
     """POST /api/chat/ — un tour de conversation avec outils (I4).
 
     La spec est lue EN BASE (`app_id`, spec de l'appelant, sinon 404) ; `app_spec`
     du corps est ignoré. La clé est celle du coffre de l'appelant (`/api/ai-keys/`) ;
-    un `api_key` du corps est ignoré. Les opérations proposées ne sont jamais
+    un `api_key` du corps est ignoré. Moteur `modal` (contrat modal-ia I5) : aucune clé au
+    coffre, la clé de l'environnement Modal de l'appelant est remise par oauth-hub à chaque
+    appel ; un échec rend `{"code": "ai_<code>", "detail", "manage_url"?}` (I3). Les opérations proposées ne sont jamais
     appliquées ici : l'utilisateur les applique (`POST /api/apps/<id>/operations/`)."""
 
     def post(self, request):
@@ -261,7 +282,14 @@ class AIChatView(APIView):
             return Response(_INTROUVABLE, status=status.HTTP_404_NOT_FOUND)
         envoi = _preparer(request.data, spec)
         provider, fiche, messages, contexte = envoi['provider'], envoi['fiche'], envoi['messages'], envoi['context']
-        api_key = cle_du_coffre(request.user.email, provider)
+        if budget.avec_cle(provider):
+            api_key = cle_du_coffre(request.user.email, provider)
+        else:
+            # IA du lab (I5) : pas de clé au coffre ; c'est le jeton de l'utilisateur qui obtient,
+            # à chaque appel, la clé de SON environnement Modal (api/ia/modal.py).
+            api_key = request.auth if isinstance(request.auth, str) else ''
+            if not api_key:
+                return _erreur_ia(LabAIError('not_allowed'))
         # Journal : des comptes, jamais de contenu (ni spec, ni message, ni clé).
         log.info('Chat : spec=%s provider=%s modèle=%s messages=%d jetons≈%d/%d', app.pk, provider, fiche['id'],
                  len(messages), contexte['estimated_tokens'], contexte['available_tokens'])
@@ -290,6 +318,9 @@ class AIChatView(APIView):
                 return trop_long
             log.warning('Chat : fournisseur %s en échec (%d).', provider, exc.statut)
             return Response({'error': exc.message}, status=exc.statut)
+        except LabAIError as exc:
+            log.warning('Chat : IA du lab en échec (%s).', exc.code)
+            return _erreur_ia(exc)
         contexte = {**contexte, 'tool_results_tokens': tour['tool_results_tokens']}
         return Response({'content': tour['content'], 'provider': provider, 'model': fiche['id'],
                          'choices': tour['choices'], 'proposal': tour['proposal'],

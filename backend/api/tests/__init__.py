@@ -18,3 +18,6 @@ from .operations import *  # noqa: F401,F403
 from .lecture import *  # noqa: F401,F403
 from .albert import *  # noqa: F401,F403
 from .validite import *  # noqa: F401,F403
+from .modal import *  # noqa: F401,F403
+from .lab_ai_client import LabAITests  # noqa: F401 — client commun (copie du gabarit, F0)
+from .enregistrer_ia import EnregistrerIaTests  # noqa: F401

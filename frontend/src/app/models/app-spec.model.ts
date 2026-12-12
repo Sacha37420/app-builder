@@ -16,7 +16,8 @@ export type FieldType = 'string' | 'text' | 'int' | 'decimal' | 'bool' | 'dateti
   // Métamodèle v2 (contrat app-builder-v2, I1)
   | 'date' | 'email' | 'url' | 'enum' | 'secret' | 'geo_point' | 'geometry';
 export type RelType = 'FK' | 'M2M' | 'O2O';
-export type AiProvider = 'claude' | 'mistral' | 'albert';
+/** `modal` : l'IA du lab, dans le compte Modal de l'utilisateur (contrat modal-ia I5) — sans clé ici. */
+export type AiProvider = 'claude' | 'mistral' | 'albert' | 'modal';
 export type AppType = 'django-angular' | 'django' | 'spring-angular' | 'spring' | 'angular';
 /** Types que le moteur du lab sait créer (les autres ne restent que lisibles). */
 export const CONSTRUCTIBLE_APP_TYPES: readonly AppType[] = ['django-angular', 'django', 'angular'];
@@ -454,6 +455,10 @@ export interface AiProviderSettings {
   configured: boolean;
   default_model: string;
   models: ModelInfo[];
+  /** `false` (moteur `modal`) : aucune clé à saisir, l'IA s'active dans oauth-hub (`manage_url`). */
+  key_required?: boolean;
+  /** Lien « Activer l'IA » : page « Mes IA » d'oauth-hub, même origine. */
+  manage_url?: string;
 }
 
 /** `GET/PUT /api/ai-settings/` : fournisseurs et préférences de l'appelant, gardées sur le serveur. */
