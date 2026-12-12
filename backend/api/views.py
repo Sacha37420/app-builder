@@ -9,7 +9,6 @@ from rest_framework.views import APIView
 from . import budget, conformite, patching
 from .ia import catalogue as catalogue_ia
 from .ia import boucle, fournisseurs
-from .ia import modal as modal_ia
 from .lab_ai import LabAIError
 from .models import AiKeyVault, AppSpec, PatchApplication
 from .serializers import AppSpecSerializer
@@ -217,7 +216,8 @@ class AiSettingsView(APIView):
             ligne = {'id': p, 'label': f['label'], 'help': f['aide'], 'configured': configures[p],
                      'default_model': budget.MODELE_PAR_DEFAUT[p], 'models': modeles[p]}
             if not f.get('champ'):
-                ligne.update(key_required=False, manage_url=modal_ia.manage_url())
+                # Lien vers « Mes IA » d'oauth-hub, tel que le client commun le calcule (I3 v7).
+                ligne.update(key_required=False, manage_url=LabAIError('not_ready').manage_url)
             fournisseurs_.append(ligne)
         return {
             'providers': fournisseurs_,
@@ -258,11 +258,10 @@ class AiSettingsView(APIView):
 
 
 def _erreur_ia(exc: LabAIError) -> Response:
-    """Forme uniforme d'un échec de l'IA du lab (contrat modal-ia I3) — jamais 500."""
-    corps = {'code': f'ai_{exc.code}', 'detail': exc.detail}
-    if exc.manage_url:
-        corps['manage_url'] = exc.manage_url
-    return Response(corps, status=exc.status)
+    """Forme uniforme d'un échec de l'IA du lab (contrat modal-ia I3 v7) — jamais 500.
+    Mince enveloppe de `LabAIError.as_dict()` : phrase, lien, texte du lien et état viennent
+    tous du client commun, jamais d'ici."""
+    return Response(exc.as_dict(), status=exc.status)
 
 
 class AIChatView(APIView):
@@ -272,7 +271,7 @@ class AIChatView(APIView):
     du corps est ignoré. La clé est celle du coffre de l'appelant (`/api/ai-keys/`) ;
     un `api_key` du corps est ignoré. Moteur `modal` (contrat modal-ia I5) : aucune clé au
     coffre, la clé de l'environnement Modal de l'appelant est remise par oauth-hub à chaque
-    appel ; un échec rend `{"code": "ai_<code>", "detail", "manage_url"?}` (I3). Les opérations proposées ne sont jamais
+    appel ; un échec rend `LabAIError.as_dict()` (I3 v7 : `code`, `detail`, `manage_url`?, `manage_label`?, `state`?). Les opérations proposées ne sont jamais
     appliquées ici : l'utilisateur les applique (`POST /api/apps/<id>/operations/`)."""
 
     def post(self, request):

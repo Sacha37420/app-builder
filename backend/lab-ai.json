@@ -1,6 +1,7 @@
 {
   "version": 1,
   "provider": "modal",
+  "title": "App Builder",
   "services": [
     {"name": "chat", "kind": "chat", "model": "qwen3-4b-instruct"}
   ]

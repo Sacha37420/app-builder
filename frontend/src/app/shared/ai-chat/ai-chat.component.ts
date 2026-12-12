@@ -10,6 +10,8 @@ import {
   AiProvider, ChatContext, ChatMessage, ChatUsage, PersistedChatMessage, ProposalState,
 } from '../../models/app-spec.model';
 import { messageHttp } from '../../core/http-error';
+import { AiErrorComponent } from '../lab-ai/ai-error.component';
+import { AiStatusBannerComponent } from '../lab-ai/ai-status-banner.component';
 
 type DisplayMessage = PersistedChatMessage;
 
@@ -41,7 +43,7 @@ const STARTER_PROMPTS = [
 @Component({
   selector: 'app-ai-chat',
   standalone: true,
-  imports: [FormsModule, RouterLink],
+  imports: [FormsModule, RouterLink, AiStatusBannerComponent, AiErrorComponent],
   templateUrl: './ai-chat.component.html',
   styleUrl: './ai-chat.component.scss',
 })
@@ -57,8 +59,9 @@ export class AiChatComponent implements AfterViewChecked, OnInit {
   loading     = signal(false);
   patchBusy   = signal(false);
   error       = signal('');
-  /** Lien « Activer l'IA de cette application » (erreur `ai_not_ready` / `ai_budget`, contrat modal-ia I3). */
-  errorLink   = signal<string | null>(null);
+  /** Erreur `ai_*` de l'IA du lab (corps `LabAIError.as_dict()`, contrat modal-ia I3 v7) : rendue par
+   *  `<app-ai-error>`, phrase ET texte du lien venant du backend — aucun libellé de lien écrit ici. */
+  aiError     = signal<unknown>(null);
   showSettings  = signal(false);
 
   /** Réglages de l'IA (fournisseurs, clés configurées ou non, préférences) : serveur, partagés avec la page /ia. */
@@ -104,7 +107,7 @@ export class AiChatComponent implements AfterViewChecked, OnInit {
     effect(() => {
       const _sid = this.state.specSessionId();
       this.messages.set(this.state.chatHistory() as DisplayMessage[]);
-      this.error.set(''); this.errorLink.set(null);
+      this.error.set(''); this.aiError.set(null);
       this.selectedChoices.set(new Set());
     });
 
@@ -233,7 +236,7 @@ export class AiChatComponent implements AfterViewChecked, OnInit {
     this.inputText.set('');
     this.selectedChoices.set(new Set());
     this.loading.set(true);
-    this.error.set(''); this.errorLink.set(null);
+    this.error.set(''); this.aiError.set(null);
     this.shouldScroll = true;
     const provider = this.provider();
     const model = this.activeModel;
@@ -261,10 +264,11 @@ export class AiChatComponent implements AfterViewChecked, OnInit {
         const corps = err.error;
         if (corps?.context) { this.mesureSeq++; this.contexte.set(corps.context); }
         if (corps?.code === 'key_not_configured') this.ai.load(true);
-        const iaNonPrete = corps?.code === 'ai_not_ready' || corps?.code === 'ai_budget';
-        this.errorLink.set(typeof corps?.manage_url === 'string' && corps.manage_url.startsWith('/oauth-hub/')
-          ? corps.manage_url : null);
-        if (err.status === 413 || err.status === 400 || iaNonPrete || this.state.savedId() === null) {
+        // IA du lab (moteur `modal`) : tout corps `ai_*` est rendu par <app-ai-error> ; aucun
+        // tour n'a abouti, le message revient dans la saisie pour être renvoyé tel quel.
+        const iaDuLab = typeof corps?.code === 'string' && corps.code.startsWith('ai_');
+        this.aiError.set(iaDuLab ? corps : null);
+        if (err.status === 413 || err.status === 400 || iaDuLab || this.state.savedId() === null) {
           // Rien n'est parti : le message refusé quitte la liste et son texte revient dans la saisie.
           const msgs = this.messages();
           const dernier = msgs[msgs.length - 1];
@@ -275,8 +279,8 @@ export class AiChatComponent implements AfterViewChecked, OnInit {
           this.error.set(corps?.error ?? 'Cet envoi ne tient pas dans le modèle choisi.');
         } else if (this.state.saveStatus() === 'error') {
           this.error.set("La spécification n'a pas pu être enregistrée : corrigez-la avant d'interroger l'agent.");
-        } else if (iaNonPrete) {
-          this.error.set(corps.detail ?? "L'IA de cette application n'est pas activée pour ce compte.");
+        } else if (iaDuLab) {
+          this.error.set('');      // <app-ai-error> affiche la phrase et, s'il y en a un, le lien
         } else {
           this.error.set(`Erreur : ${corps?.error ?? corps?.detail ?? messageHttp(err.status)}`);
         }
@@ -297,7 +301,7 @@ export class AiChatComponent implements AfterViewChecked, OnInit {
         && !confirm('Cette proposition retire, renomme ou raccourcit des éléments de la spécification. '
           + "L'appliquer quand même ? (annulable juste après)")) return;
     this.patchBusy.set(true);
-    this.error.set(''); this.errorLink.set(null);
+    this.error.set(''); this.aiError.set(null);
     this.state.applyOperations(p.operations, p.base_version).subscribe({
       next: application => {
         this.markProposal(msgIndex, { proposal_state: 'applied', application_id: application.id, proposal_errors: undefined });
@@ -349,7 +353,7 @@ export class AiChatComponent implements AfterViewChecked, OnInit {
     if (id == null || this.patchBusy()) return;
     if (!confirm('Annuler cette application ? La spécification revient à son état d\'avant ; ce que vous avez modifié depuis est perdu.')) return;
     this.patchBusy.set(true);
-    this.error.set(''); this.errorLink.set(null);
+    this.error.set(''); this.aiError.set(null);
     this.state.undoAgentPatch(id).subscribe({
       next: () => { this.markProposal(msgIndex, { proposal_state: 'undone' }); this.patchBusy.set(false); },
       error: (err: HttpErrorResponse) => {
@@ -390,7 +394,7 @@ export class AiChatComponent implements AfterViewChecked, OnInit {
   clearHistory(): void {
     if (!confirm("Effacer tout l'historique de conversation ? Cette action est irréversible.")) return;
     this.messages.set([]);
-    this.error.set(''); this.errorLink.set(null);
+    this.error.set(''); this.aiError.set(null);
     this.selectedChoices.set(new Set());
     this._persistChat([]);
   }

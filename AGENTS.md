@@ -54,4 +54,5 @@ ticket (`gh issue create` depuis le terminal du projet, ou le bouton « Ticket �
 ## Propre à app-builder
 
 Voir la section du même nom dans `CLAUDE.md` : service du cadriciel, tables lues par lab-admin,
-patchs appliqués par le serveur, interface `/api/handoff/` figée, aucun appel réel à une IA en test.
+patchs appliqués par le serveur, interface `/api/handoff/` figée, aucun appel réel à une IA en test,
+copies exactes du gabarit pour l'IA du lab (`lab_ai.py`, `enregistrer_ia.py`, `shared/lab-ai/`).

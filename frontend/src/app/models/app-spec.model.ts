@@ -457,7 +457,8 @@ export interface AiProviderSettings {
   models: ModelInfo[];
   /** `false` (moteur `modal`) : aucune clé à saisir, l'IA s'active dans oauth-hub (`manage_url`). */
   key_required?: boolean;
-  /** Lien « Activer l'IA » : page « Mes IA » d'oauth-hub, même origine. */
+  /** Page « Mes IA » d'oauth-hub (même origine). Plus affichée depuis la v7 de modal-ia : le bandeau
+   *  `<app-ai-status-banner>` (GET /api/ai-status/) montre l'état réel et le lien rendu par le backend. */
   manage_url?: string;
 }
 

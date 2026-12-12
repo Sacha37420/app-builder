@@ -7,7 +7,9 @@ Aucun appel réseau : oauth-hub (I1.5) et l'endpoint Modal sont remplacés par u
 - la clé est redemandée à oauth-hub avec le jeton de l'utilisateur, à CHAQUE appel ;
 - pas de `model` dans la requête (I3 v4), aucune redirection suivie ;
 - `ai_not_ready` (409 + `manage_url`), `ai_budget`, `ai_not_allowed`, `ai_warming`,
-  `ai_timeout`, `ai_unavailable`, `ai_bad_response` — jamais 500 ;
+  `ai_timeout`, `ai_unavailable`, `ai_bad_response` — jamais 500 ; corps = `LabAIError.as_dict()`
+  (v7 : `manage_label` et `state` selon l'état que rend oauth-hub, lien du budget vers « Mes clés ») ;
+- `GET /api/ai-status/` (vue commune `lab_ai.status_view`) avec un vrai jeton RS256 ;
 - la borne de 6 appels ;
 - aucun secret (clé Modal, jeton, URL) dans les réponses ni dans les journaux ;
 - Claude, Mistral, Albert et le coffre ne changent pas.
@@ -22,17 +24,19 @@ from django.test import override_settings
 
 from api import budget
 from api.ia import boucle, modal
+from api.lab_ai import LabAIError
 from api.models import PatchApplication
 
 from .ia import OP_VALIDE, doubler_i3
 from .socle import Base, _spec_complete
 
-__all__ = ['ModalChatTests', 'ModalErreursTests', 'ModalReglagesTests']
+__all__ = ['ModalChatTests', 'ModalErreursTests', 'ModalReglagesTests', 'ModalEtatTests']
 
 HUB = 'http://faux-hub:8000'
 CLE_URL = f'{HUB}/api/ai/app-builder/key'
 BASE_MODAL = 'https://alice--lab-app-builder-chat.modal.run'
 CHAT_URL = BASE_MODAL + '/v1/chat/completions'
+AI = '/oauth-hub/ai?app=app-builder'
 KEY_ID = 'wk-IDENTIFIANT-SECRET'
 KEY_SECRET = 'ws-SECRET-DE-PROXY-NE-PAS-VOIR'
 CLE_OK = {'app': 'app-builder', 'auth_scheme': 'modal-proxy', 'key_id': KEY_ID, 'key_secret': KEY_SECRET,
@@ -236,16 +240,27 @@ class ModalChatTests(_ModalBase):
 
 class ModalErreursTests(_ModalBase):
 
-    def attendre(self, resp, statut, code, lien):
+    def attendre(self, resp, statut, code, lien, etiquette=None, etat=None):
+        """`lien` : None (pas de lien) ou l'URL attendue ; `True` = « Mes IA » de cette app."""
         self.assertEqual(resp.status_code, statut, resp.content)
         d = resp.json()
         self.assertEqual(d['code'], code)
         self.assertTrue(d['detail'])
         if lien:
-            self.assertEqual(d['manage_url'], '/oauth-hub/ai?app=app-builder')
+            self.assertEqual(d['manage_url'], AI if lien is True else lien)
+            self.assertEqual(d['manage_label'], etiquette or "Activer l'IA de cette application")
         else:
             self.assertNotIn('manage_url', d)
+            self.assertNotIn('manage_label', d)
+        if etat is None:
+            self.assertNotIn('state', d)
+        else:
+            self.assertEqual(d['state'], etat)
+        # Le corps est exactement celui du client commun (I3 v7), sans rien de plus.
+        exc = LabAIError(code[3:], etat)
+        self.assertEqual(d, exc.as_dict())
         self.sans_secret(resp)
+        return d
 
     def test_ia_non_activee_ai_not_ready_avec_lien(self):
         reseau = FauxReseau(hub_reps=[Resp(409, {'code': 'not_ready', 'state': None, 'manage_url': '/oauth-hub/ai',
@@ -255,54 +270,77 @@ class ModalErreursTests(_ModalBase):
         self.assertEqual(reseau.vers(CHAT_URL), [])       # rien n'est parti vers Modal
         self.assertNotEqual(resp.json()['code'], 'key_not_configured')
 
+    def test_ia_en_construction_dit_l_etat_et_le_bon_lien(self):
+        """v7 : 409 `not_ready` + `state: building` ⇒ « en cours de construction », lien « Suivre… »."""
+        reseau = FauxReseau(hub_reps=[Resp(409, {'code': 'not_ready', 'state': 'building',
+                                                 'manage_url': '/oauth-hub/ai'})])
+        d = self.attendre(self.chat(reseau), 409, 'ai_not_ready', True, 'Suivre la construction', 'building')
+        self.assertIn('en cours de construction', d['detail'])
+        self.assertEqual(reseau.vers(CHAT_URL), [])
+
+    def test_ia_en_echec_ou_a_l_arret(self):
+        for etat, etiquette in (('error', "Voir l'erreur et relancer"), ('stopping', 'Voir « Mes IA »'),
+                                ('outdated', "Mettre à jour l'IA")):
+            with self.subTest(etat=etat):
+                reseau = FauxReseau(hub_reps=[Resp(409, {'code': 'not_ready', 'state': etat})])
+                self.attendre(self.chat(reseau), 409, 'ai_not_ready', True, etiquette, etat)
+
+    def test_etat_hors_liste_ignore(self):
+        for etat in ('ready', 'inconnu', 42, None):
+            with self.subTest(etat=etat):
+                reseau = FauxReseau(hub_reps=[Resp(409, {'code': 'not_ready', 'state': etat})])
+                self.attendre(self.chat(reseau), 409, 'ai_not_ready', True)
+
     def test_service_chat_absent_de_l_activation(self):
         reseau = FauxReseau(hub_reps=[Resp(200, {**CLE_OK, 'endpoints': {'image': BASE_MODAL}})])
-        self.attendre(self.chat(reseau), 409, 'ai_not_ready', True)
+        self.attendre(self.chat(reseau), 409, 'ai_not_ready', True, "Mettre à jour l'IA", 'outdated')
 
     def test_budget_atteint(self):
+        """v7 : le remède d'un budget épuisé n'est pas « Activer » : lien vers « Mes clés »."""
         reseau = FauxReseau(hub_reps=[Resp(409, {'code': 'budget_reached', 'cost_month_usd': 28.4, 'cap_usd': 28})])
-        self.attendre(self.chat(reseau), 409, 'ai_budget', True)
+        d = self.attendre(self.chat(reseau), 409, 'ai_budget', '/oauth-hub/keys', 'Voir ma consommation Modal')
+        self.assertIn('mois prochain', d['detail'])
 
     def test_refus_d_oauth_hub(self):
-        self.attendre(self.chat(FauxReseau(hub_reps=[Resp(403, {'code': 'forbidden'})])), 403, 'ai_not_allowed', False)
+        self.attendre(self.chat(FauxReseau(hub_reps=[Resp(403, {'code': 'forbidden'})])), 403, 'ai_not_allowed', None)
 
     def test_oauth_hub_en_panne_ou_injoignable(self):
         for r in (Resp(500), Resp(409, {'code': 'busy'}), Resp(200, {'key_id': KEY_ID}),
                   requests.ConnectionError(f'Max retries exceeded with url: {CLE_URL}')):
             with self.subTest(r=type(r).__name__):
-                self.attendre(self.chat(FauxReseau(hub_reps=[r])), 502, 'ai_unavailable', False)
+                self.attendre(self.chat(FauxReseau(hub_reps=[r])), 502, 'ai_unavailable', None)
 
     def test_aucune_redirection_suivie(self):
         reseau = FauxReseau(hub_reps=[Resp(302, None)])
-        self.attendre(self.chat(reseau), 502, 'ai_unavailable', False)
+        self.attendre(self.chat(reseau), 502, 'ai_unavailable', None)
         self.assertEqual(len(reseau.appels), 1)
         reseau = FauxReseau([Resp(307, None)])
-        self.attendre(self.chat(reseau), 502, 'ai_unavailable', False)
+        self.attendre(self.chat(reseau), 502, 'ai_unavailable', None)
         self.assertEqual(len(reseau.vers(CHAT_URL)), 1)
 
     def test_modele_qui_ne_demarre_pas(self):
         horloge = Horloge()
         reseau = FauxReseau([Resp(503)] * 40)
         resp = self.chat(reseau, horloge)
-        self.attendre(resp, 503, 'ai_warming', False)
+        self.attendre(resp, 503, 'ai_warming', None)
         self.assertLessEqual(max(horloge.sommeils), 10.0)
         self.assertLessEqual(sum(horloge.sommeils), boucle.HORLOGE_S)
 
     def test_delai_depasse(self):
         reseau = FauxReseau([requests.Timeout(f'Read timed out: {CHAT_URL}')])
-        self.attendre(self.chat(reseau), 504, 'ai_timeout', False)
+        self.attendre(self.chat(reseau), 504, 'ai_timeout', None)
 
     def test_modal_injoignable_ou_refuse(self):
         for r in (requests.ConnectionError(f'Max retries: {CHAT_URL}'), Resp(401), Resp(403), Resp(500)):
             with self.subTest(r=r):
-                self.attendre(self.chat(FauxReseau([r])), 502, 'ai_unavailable', False)
+                self.attendre(self.chat(FauxReseau([r])), 502, 'ai_unavailable', None)
 
     def test_reponse_illisible(self):
         for r in (Resp(200, None, text='<html>'), Resp(200, {'choices': []}), Resp(200, ['x']),
                   Resp(200, {'choices': [{'message': {'content': 12}}]}),
                   Resp(200, {'choices': [{'message': {'content': '', 'tool_calls': ['x']}}]})):
             with self.subTest(r=r.text):
-                self.attendre(self.chat(FauxReseau([r])), 502, 'ai_bad_response', False)
+                self.attendre(self.chat(FauxReseau([r])), 502, 'ai_bad_response', None)
 
     def test_aucun_secret_dans_la_trace(self):
         """Une erreur levée pendant une exception `requests` ne la garde pas en cause visible."""
@@ -330,7 +368,8 @@ class ModalReglagesTests(_ModalBase):
         m = par_id['modal']
         self.assertTrue(m['configured'])
         self.assertFalse(m['key_required'])
-        self.assertEqual(m['manage_url'], '/oauth-hub/ai?app=app-builder')
+        self.assertEqual(m['manage_url'], AI)
+        self.assertNotIn('manage_label', m)       # l'interface ne montre plus ce lien : le bandeau d'état le fait
         self.assertEqual(m['default_model'], 'modal-code')
         self.assertEqual([x['id'] for x in m['models']], ['modal-code'])
         for p in ('claude', 'mistral', 'albert'):
@@ -366,3 +405,61 @@ class ModalReglagesTests(_ModalBase):
         d = json.loads((Path(__file__).resolve().parent.parent.parent / 'lab-ai.json').read_text())
         self.assertEqual(d['provider'], 'modal')
         self.assertEqual([(s['name'], s['kind']) for s in d['services']], [('chat', 'chat')])
+
+
+# ═══ État de l'IA : GET /api/ai-status/ (vue commune, contrat modal-ia I3 v7) ════
+
+class ModalEtatTests(_ModalBase):
+
+    def etat(self, reponse, client=None):
+        with mock.patch('api.lab_ai.requests.post', side_effect=[reponse]) as post:
+            resp = (client or self.alice).get('/api/ai-status/')
+        return resp, post
+
+    def test_prete(self):
+        resp, post = self.etat(Resp(200, CLE_OK))
+        self.assertEqual(resp.status_code, 200, resp.content)
+        self.assertEqual(resp.json(), {'ready': True, 'code': None, 'state': None})
+        self.assertEqual(resp['Cache-Control'], 'no-store')
+        # La clé est demandée avec le jeton de l'utilisateur, à l'adresse d'App Builder ; jamais rendue.
+        self.assertEqual(post.call_args.args[0], CLE_URL)
+        self.assertEqual(post.call_args.kwargs['headers']['Authorization'],
+                         self.alice._credentials['HTTP_AUTHORIZATION'])
+        for secret in (KEY_ID, KEY_SECRET, BASE_MODAL):
+            self.assertNotIn(secret, resp.content.decode())
+
+    def test_en_construction(self):
+        resp, _ = self.etat(Resp(409, {'code': 'not_ready', 'state': 'building'}))
+        self.assertEqual(resp.status_code, 200, resp.content)
+        d = resp.json()
+        self.assertEqual((d['ready'], d['code'], d['state']), (False, 'not_ready', 'building'))
+        self.assertEqual((d['manage_url'], d['manage_label']), (AI, 'Suivre la construction'))
+
+    def test_budget(self):
+        resp, _ = self.etat(Resp(409, {'code': 'budget_reached'}))
+        d = resp.json()
+        self.assertEqual((d['ready'], d['code']), (False, 'budget'))
+        self.assertEqual((d['manage_url'], d['manage_label']), ('/oauth-hub/keys', 'Voir ma consommation Modal'))
+
+    def test_oauth_hub_injoignable(self):
+        resp, _ = self.etat(requests.ConnectionError(f'url: {CLE_URL}'))
+        self.assertEqual(resp.status_code, 502, resp.content)
+        self.assertEqual(resp.json()['code'], 'ai_unavailable')
+        self.assertNotIn('faux-hub', resp.content.decode())
+
+    def test_sans_jeton_refuse(self):
+        from rest_framework.test import APIClient
+        with mock.patch('api.lab_ai.requests.post') as post:
+            resp = APIClient().get('/api/ai-status/')
+        self.assertIn(resp.status_code, (401, 403))
+        post.assert_not_called()
+
+    def test_definition_d_app_builder(self):
+        """`backend/lab-ai.json` est exigé ici (App Builder a l'IA) et porte son titre (I1.4 v7)."""
+        from pathlib import Path
+        from api import lab_ai
+        path = Path(lab_ai.__file__).resolve().parent.parent / 'lab-ai.json'
+        self.assertTrue(path.is_file(), 'backend/lab-ai.json absent')
+        data = json.loads(path.read_text(encoding='utf-8'))
+        self.assertEqual(data['title'], 'App Builder')
+        self.assertEqual(data['services'], [{'name': 'chat', 'kind': 'chat', 'model': 'qwen3-4b-instruct'}])

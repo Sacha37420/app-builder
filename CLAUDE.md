@@ -61,6 +61,15 @@ ticket (`gh issue create` depuis le terminal du projet, ou le bouton « Ticket �
   frontend. Ne pas réintroduire de fusion côté TypeScript.
 - **`/api/handoff/…` est une interface consommée par lab-admin** (lecture seule, génération
   déterministe, jamais `chat_history` ni clé d'API). Sa forme ne change pas sans accord du lab.
-- **Aucun test n'appelle une IA** : Anthropic et Mistral sont simulés ; les jetons sont de vrais
-  RS256 signés localement qui traversent `KeycloakJWTAuthentication`.
+- **Aucun test n'appelle une IA** : Anthropic, Mistral, Albert et l'IA du lab (Modal, par oauth-hub)
+  sont simulés ; les jetons sont de vrais RS256 signés localement qui traversent
+  `KeycloakJWTAuthentication`.
+- **Deux sortes d'IA pour le chat** (exception voulue au chantier modal-ia du 2026-12-12) : les clés
+  personnelles Claude, Mistral et Albert restent au coffre d'App Builder ; le moteur `modal` est l'IA
+  du lab, dans le compte Modal de l'utilisateur, clé remise par oauth-hub à chaque appel
+  (`backend/api/ia/modal.py`). `backend/api/lab_ai.py`, `…/commands/enregistrer_ia.py` et
+  `frontend/src/app/shared/lab-ai/` sont des **copies exactes** du gabarit du lab (sha256 vérifiés par
+  `api/tests/test_lab_ai_identite.py`) : ne jamais les modifier ici. Toute erreur de l'IA du lab est
+  rendue par `LabAIError.as_dict()` ; le frontend l'affiche par `<app-ai-error>` et montre l'état par
+  `<app-ai-status-banner>` (`GET /api/ai-status/`) — aucun libellé de lien écrit en dur.
 - L'estimation de jetons (`backend/api/budget.py`) ne dépend d'aucun appel réseau.

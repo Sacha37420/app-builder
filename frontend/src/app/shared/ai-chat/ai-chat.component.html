@@ -14,6 +14,14 @@
     </div>
   </div>
 
+  <!-- IA du lab (moteur `modal`) : état réel avant tout envoi (contrat modal-ia I3 v7).
+       Les clés personnelles (Claude, Mistral, Albert) ne sont pas concernées. -->
+  @if (provider() === 'modal') {
+    <div class="chat-ai-status">
+      <app-ai-status-banner />
+    </div>
+  }
+
   <!-- Panneau : choix rapide du fournisseur et du modèle (clés et réglages : page « Intelligence artificielle ») -->
   @if (showSettings()) {
     <div class="settings-panel">
@@ -73,9 +81,8 @@
         </p>
         @if (ai.current()?.key_required === false) {
           <div class="intro-warning">
-            {{ ai.labelOf(provider()) }} : aucune clé ici, c'est votre compte Modal qui sert.
-            <a [href]="ai.current()?.manage_url ?? '/oauth-hub/ai?app=app-builder'">Activer l'IA de cette application</a>
-            si ce n'est pas déjà fait.
+            {{ ai.labelOf(provider()) }} : aucune clé ici, c'est votre compte Modal qui sert
+            (activation et consommation dans oauth-hub, « Mes IA » et « Mes clés »).
           </div>
         } @else if (!activeKeyConfigured) {
           <div class="intro-warning">
@@ -233,13 +240,9 @@
     }
 
     @if (error()) {
-      <div class="chat-error" role="alert">
-        {{ error() }}
-        @if (errorLink(); as lien) {
-          <a class="chat-error-link" [href]="lien">Activer l'IA de cette application</a>
-        }
-      </div>
+      <div class="chat-error" role="alert">{{ error() }}</div>
     }
+    <app-ai-error [error]="aiError()" />
 
   </div>
 

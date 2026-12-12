@@ -1,4 +1,5 @@
 from django.urls import path
+from . import lab_ai
 from .handoff import GraphView, HandoffKitView, HandoffSpecDetailView, HandoffSpecListView, LivrablesView
 from .mcp import McpInfoView, McpTokenDetailView, McpTokenListCreateView, McpView
 from .views import (
@@ -31,6 +32,7 @@ urlpatterns = [
     path('chat/',                    AIChatView.as_view()),
     path('ai-keys/',                 AiKeysView.as_view()),
     path('ai-settings/',             AiSettingsView.as_view()),
+    path('ai-status/',               lab_ai.status_view),   # état de l'IA du lab (modal-ia I3 v7)
     path('mcp-tokens/',              McpTokenListCreateView.as_view()),
     path('mcp-tokens/<int:pk>/',     McpTokenDetailView.as_view()),
     path('mcp/info/',                McpInfoView.as_view()),
