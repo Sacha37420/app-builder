@@ -82,8 +82,17 @@ MODELES = (
      'context_window': 131_072, 'max_output': 8_192, 'tools': True},
     {'id': 'openweight-small', 'provider': 'albert', 'label': 'openweight-small (Ministral 3 8B) — Rapide',
      'context_window': 262_144, 'max_output': 8_192, 'tools': True},
+    # IA du lab (contrat modal-ia I5) : un seul modèle, celui du service `chat` de
+    # backend/lab-ai.json, servi dans l'environnement Modal de l'utilisateur. Son nom n'est
+    # jamais envoyé (I3 v4 : l'endpoint sert un seul modèle) ; l'identifiant ci-dessous
+    # n'existe que pour l'interface et les préférences. Fenêtre : `max_model_len` du
+    # catalogue d'oauth-hub pour les modèles de code (32 768) ; sortie bornée pour laisser
+    # la place à la spec et aux outils.
+    {'id': 'modal-code', 'provider': 'modal', 'label': 'Modèle de code du lab — votre compte Modal',
+     'context_window': 32_768, 'max_output': 4_096, 'tools': True},
 )
-MODELE_PAR_DEFAUT = {'claude': 'claude-sonnet-5-5', 'mistral': 'mistral-small-latest', 'albert': 'openweight-large'}
+MODELE_PAR_DEFAUT = {'claude': 'claude-sonnet-5-5', 'mistral': 'mistral-small-latest', 'albert': 'openweight-large',
+                     'modal': 'modal-code'}
 
 # ── Les fournisseurs ──────────────────────────────────────────────────────────
 # `protocole` : `anthropic` (SDK officiel) ou `openai` (chat completions compatibles :
@@ -98,6 +107,11 @@ FOURNISSEURS = {
     'albert': {'label': 'Albert (DINUM)', 'protocole': 'openai', 'url': 'https://albert.api.etalab.gouv.fr/v1',
                'champ': 'albert_key', 'catalogue': 'dynamique',
                'aide': 'Clé d’API Albert (agents publics, accès par ProConnect) — guides.ia.numerique.gouv.fr/albert-api.'},
+    # Pas de clé au coffre (`champ` None) : la clé de l'environnement Modal de l'utilisateur est
+    # remise par oauth-hub à chaque appel (api/ia/modal.py, contrat modal-ia I1.5).
+    'modal': {'label': 'IA du lab (Modal)', 'protocole': 'openai', 'champ': None, 'catalogue': 'fixe',
+              'aide': 'Aucune clé à saisir : activez l’IA d’App Builder dans oauth-hub (« Mes IA »), '
+                      'avec votre propre compte Modal.'},
 }
 # Anciens identifiants encore enregistrés dans des navigateurs.
 _ALIAS = {'claude-haiku-4-5-20251001': 'claude-haiku-4-5'}
@@ -107,7 +121,7 @@ _FENETRE_INCONNUE = 32_000
 
 # Sortie demandée par appel (non streamé : le SDK d'Anthropic refuse au-delà
 # d'environ 21 000 jetons sans flux). La réflexion des modèles récents compte dedans.
-SORTIE_PAR_APPEL = {'claude': 16_000, 'mistral': 8_192, 'albert': 8_192}
+SORTIE_PAR_APPEL = {'claude': 16_000, 'mistral': 8_192, 'albert': 8_192, 'modal': 4_096}
 # Place gardée pour les résultats d'outils d'un tour (lectures, essais à blanc).
 RESERVE_OUTILS = 8_000
 
@@ -124,6 +138,11 @@ def fournisseur(provider) -> str:
 
 def fournisseur_existe(provider) -> bool:
     return isinstance(provider, str) and provider in FOURNISSEURS
+
+
+def avec_cle(provider) -> bool:
+    """Le fournisseur se règle par une clé d'API au coffre (`AiKeyVault`) ?"""
+    return fournisseur_existe(provider) and bool(FOURNISSEURS[provider].get('champ'))
 
 
 def modele(provider, identifiant=None) -> dict:

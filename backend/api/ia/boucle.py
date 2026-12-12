@@ -15,7 +15,8 @@ import logging
 import time
 
 from .. import budget, conformite, lecture, patching
-from . import fournisseurs, outils as outils_mod
+from ..lab_ai import LabAIError
+from . import fournisseurs, modal, outils as outils_mod
 from .prompt import REGLES, bloc_variable
 
 log = logging.getLogger(__name__)
@@ -79,6 +80,11 @@ class _Tour:
         if anthropique(self.fiche):
             r = fournisseurs.appeler_anthropic(self.client, self.fiche, REGLES, self.variable, conv, self.outils,
                                                sortie, restant, format_json=format_json)
+        elif self.fiche['provider'] == 'modal':
+            # `cle` est ici le jeton Keycloak de l'utilisateur : la clé Modal est redemandée à
+            # oauth-hub à chaque appel (api/ia/modal.py).
+            r = modal.appeler(self.cle, self.fiche, REGLES, self.variable, conv, self.outils,
+                              sortie, restant, format_json=format_json is not None)
         elif self.fiche['provider'] == 'mistral':
             r = fournisseurs.appeler_mistral(self.cle, self.fiche, REGLES, self.variable, conv, self.outils,
                                              sortie, restant, format_json=format_json is not None)
@@ -175,8 +181,9 @@ class _Tour:
 
 
 def tour(*, fiche: dict, cle: str, spec: dict, messages: list, base_version: str, debut: float | None = None) -> dict:
-    """Joue un tour. Lève `fournisseurs.ErreurFournisseur` si le PREMIER appel échoue ;
-    une panne d'un appel suivant termine le tour avec ce qui a déjà été proposé."""
+    """Joue un tour. Lève `fournisseurs.ErreurFournisseur` (ou `LabAIError`, moteur `modal`) si
+    le PREMIER appel échoue ; une panne d'un appel suivant termine le tour avec ce qui a déjà
+    été proposé."""
     t = _Tour(fiche, cle, spec, messages, base_version, time.monotonic() if debut is None else debut)
     try:
         if fiche.get('tools'):
@@ -187,6 +194,10 @@ def tour(*, fiche: dict, cle: str, spec: dict, messages: list, base_version: str
         if t.usage['calls'] == 0:
             raise
         t.avis = exc.message or _CONTEXTE
+    except LabAIError as exc:
+        if t.usage['calls'] == 0:
+            raise
+        t.avis = exc.detail
     return t.resultat()
 
 

@@ -38,6 +38,7 @@
   background: var(--bg); border: 1px solid var(--border); color: var(--text-mute);
 }
 .cx-ok { color: var(--success); border-color: var(--success); }
+.cx-link { min-height: 44px; display: inline-flex; align-items: center; text-decoration: none; }
 .cx-key { flex: 1; min-width: 12rem; display: flex; }
 .cx-key input { min-height: 44px; width: 100%; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

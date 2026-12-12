@@ -71,7 +71,13 @@
           <strong>L'agent propose des modifications</strong> que vous relisez puis appliquez d'un clic
           (et annulez si besoin) — sans connaître Django ou Angular.
         </p>
-        @if (!activeKeyConfigured) {
+        @if (ai.current()?.key_required === false) {
+          <div class="intro-warning">
+            {{ ai.labelOf(provider()) }} : aucune clé ici, c'est votre compte Modal qui sert.
+            <a [href]="ai.current()?.manage_url ?? '/oauth-hub/ai?app=app-builder'">Activer l'IA de cette application</a>
+            si ce n'est pas déjà fait.
+          </div>
+        } @else if (!activeKeyConfigured) {
           <div class="intro-warning">
             Aucune clé d'API pour {{ ai.labelOf(provider()) }} :
             <a routerLink="/ia">enregistrez-la sur la page « Intelligence artificielle »</a>,
@@ -227,7 +233,12 @@
     }
 
     @if (error()) {
-      <div class="chat-error">{{ error() }}</div>
+      <div class="chat-error" role="alert">
+        {{ error() }}
+        @if (errorLink(); as lien) {
+          <a class="chat-error-link" [href]="lien">Activer l'IA de cette application</a>
+        }
+      </div>
     }
 
   </div>
