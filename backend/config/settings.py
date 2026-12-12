@@ -184,6 +184,10 @@ LAB_AI_SERVICE_CLIENT_ID = (config('LAB_AI_SERVICE_CLIENT_ID', default='')
 LAB_AI_SERVICE_CLIENT_SECRET = (config('LAB_AI_SERVICE_CLIENT_SECRET', default='')
                                 or config('KEYCLOAK_ADMIN_CLIENT_SECRET', default=''))
 LAB_AI_KEYCLOAK_TOKEN_URL = config('LAB_AI_KEYCLOAK_TOKEN_URL', default='')
+# 90 / 120 et non 55 / 55 (défauts du gabarit, contrat modal-ia v7) : voulu. Le chat est borné
+# par l'horloge du tour (api/ia/boucle.py, 90 s, sous les 120 s de gunicorn) ; LAB_AI_WAIT_S n'y
+# fait que plafonner l'attente d'un démarrage à froid (api/ia/modal.py). LAB_AI_TIMEOUT_S n'est lu
+# que par lab_ai.py, qui ne sert ici qu'à GET /api/ai-status/ (simple demande de clé).
 LAB_AI_WAIT_S = config('LAB_AI_WAIT_S', default=90, cast=int)
 LAB_AI_TIMEOUT_S = config('LAB_AI_TIMEOUT_S', default=120, cast=int)
 

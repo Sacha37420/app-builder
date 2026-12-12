@@ -8,6 +8,7 @@ import { AiSettingsService, MESSAGE_JETON_ABONNEMENT } from '../../core/ai-setti
 import { val } from '../../core/form-utils';
 import { ConcevoirComponent } from '../../shared/concevoir/concevoir.component';
 import { ConceptionService } from '../../core/conception.service';
+import { AiStatusBannerComponent } from '../../shared/lab-ai/ai-status-banner.component';
 
 const JETON = '<JETON>';
 
@@ -24,7 +25,7 @@ const JETON = '<JETON>';
 @Component({
   selector: 'app-connexion-ia-page',
   standalone: true,
-  imports: [DatePipe, ConcevoirComponent],
+  imports: [DatePipe, ConcevoirComponent, AiStatusBannerComponent],
   templateUrl: './connexion-ia.component.html',
   styleUrl: './connexion-ia.component.scss',
 })

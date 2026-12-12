@@ -4,8 +4,9 @@
   <section class="cx-card" aria-labelledby="cx-ways">
     <h2 id="cx-ways" class="cx-h2">Deux façons de faire travailler une IA sur votre spécification</h2>
     <p>
-      <strong>Le chat de l'accueil</strong> — vous déposez ci-dessous une clé d'API (Claude, Mistral ou
-      Albert) : elle sert au chat intégré, et chaque échange est facturé à cette clé.
+      <strong>Le chat de l'accueil</strong> — soit l'IA du lab, dans votre propre compte Modal (activée
+      dans oauth-hub, rien à déposer ici), soit une clé d'API personnelle (Claude, Mistral ou Albert)
+      déposée ci-dessous, à laquelle chaque échange est facturé.
       <strong>Votre Claude Code ou Mistral Vibe</strong> — vous gardez votre propre abonnement : votre outil
       lit et modifie la spécification par le serveur MCP d'App Builder, avec un jeton personnel créé plus bas.
     </p>
@@ -47,10 +48,13 @@
           </div>
           <p class="cx-mute">{{ p.help }}</p>
           @if (p.key_required === false) {
-          <div class="cx-secret">
-            <a class="ed-btn ed-primary cx-link" [href]="p.manage_url ?? '/oauth-hub/ai?app=app-builder'">Activer l'IA</a>
-            <span class="cx-mute">Activation, mise à jour et consommation du mois : page « Mes IA » d'oauth-hub.</span>
-          </div>
+          <!-- État réel de l'IA du lab pour ce compte (contrat modal-ia I3 v7) : rien si elle est prête ;
+               sinon la phrase et le lien rendus par le backend (aucun libellé de lien écrit ici). -->
+          <app-ai-status-banner />
+          <p class="cx-mute">
+            Activation, mise à jour et consommation du mois : pages « Mes IA » et « Mes clés » d'oauth-hub,
+            avec votre propre compte Modal (aucune clé à déposer ici).
+          </p>
           } @else {
           <div class="cx-secret">
             <label class="cx-key">

@@ -19,9 +19,15 @@ la remise de la clé et l'appel à Modal, avec les règles de `lab_ai.py` :
 - 503 de Modal (aucun conteneur) ⇒ nouvel essai (1, 2, 4… plafonné à 10 s) jusqu'au délai,
   puis `warming`.
 
-Les erreurs sont des `lab_ai.LabAIError` (codes et phrases d'I3) : la vue les rend sous la forme
-uniforme `{"code": "ai_<code>", "detail", "manage_url"?}`. `lab_ai.py` reste copié à
-l'identique (sha256) : on n'en utilise que la classe publique `LabAIError`.
+Les erreurs sont des `lab_ai.LabAIError(code, state)` (I3 v7 : phrase, lien et texte du lien
+choisis par le client commun selon l'état que rend oauth-hub) : la vue les rend par
+`exc.as_dict()`. `lab_ai.py` reste copié à l'identique (sha256) : on n'en utilise que la
+classe publique `LabAIError` (et `status_view` pour `GET /api/ai-status/`).
+
+Délais : ce moteur ne suit pas les 55 + 55 s du gabarit. Son horloge est celle du tour
+(`boucle.HORLOGE_S`, 90 s, sous les 120 s de gunicorn) ; `LAB_AI_WAIT_S` (90 ici) ne fait que
+plafonner l'attente d'un démarrage à froid à l'intérieur de ce tour. `LAB_AI_TIMEOUT_S` n'est
+lu que par `lab_ai.py`, qui ne sert ici qu'à `GET /api/ai-status/` (demande de clé, 15 s).
 """
 from __future__ import annotations
 
@@ -52,11 +58,6 @@ def application() -> str:
     return str(_reglage('LAB_AI_APP', getattr(settings, 'KEYCLOAK_CLIENT_ID', '') or ''))
 
 
-def manage_url() -> str:
-    """Où l'utilisateur active l'IA d'App Builder (lien profond d'oauth-hub, I1.6)."""
-    return f'/oauth-hub/ai?app={application()}'
-
-
 def _attente_max() -> float:
     try:
         return float(_reglage('LAB_AI_WAIT_S', 90))
@@ -64,12 +65,14 @@ def _attente_max() -> float:
         return 90.0
 
 
-def _echec(code: str, ou: str, statut=None):
+def _echec(code: str, ou: str, statut=None, etat=None):
     if statut is None:
         log.warning('IA modal : %s, échec %s.', ou, code)
     else:
         log.warning('IA modal : %s, HTTP %s, échec %s.', ou, statut, code)
-    exc = LabAIError(code)
+    # Phrase, lien et texte du lien : ceux du client commun (I3 v7, `LabAIError(code, state)`),
+    # jamais recalculés ici. `state` hors liste ⇒ None (fait par `LabAIError`).
+    exc = LabAIError(code, etat)
     exc.__cause__ = None         # comme `from None` : jamais l'exception `requests` d'origine
     raise exc
 
@@ -96,17 +99,18 @@ def cle(jeton_utilisateur: str) -> tuple[str, dict]:
             _echec('unavailable', 'clé illisible', 200)
         base = endpoints.get(SERVICE)
         if not isinstance(base, str) or not base:
-            # Service absent de l'activation (définition changée) : même remède que « pas activée ».
-            _echec('not_ready', f'service {SERVICE} absent')
+            # Service absent de l'activation (définition changée) : à mettre à jour (I3 v7).
+            _echec('not_ready', f'service {SERVICE} absent', etat='outdated')
         return base.rstrip('/'), {'Modal-Key': key_id, 'Modal-Secret': key_secret,
                                   'Content-Type': 'application/json'}
     if resp.status_code == 409:
         try:
-            code = resp.json().get('code')
+            corps = resp.json()
+            code, etat = corps.get('code'), corps.get('state')
         except (ValueError, AttributeError):
-            code = None
+            code = etat = None
         if code == 'not_ready':
-            _echec('not_ready', 'clé', 409)
+            _echec('not_ready', 'clé', 409, etat=etat)
         if code == 'budget_reached':
             _echec('budget', 'clé', 409)
         _echec('unavailable', 'clé', 409)

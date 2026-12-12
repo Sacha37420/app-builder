@@ -85,10 +85,10 @@ MODELES = (
     # IA du lab (contrat modal-ia I5) : un seul modèle, celui du service `chat` de
     # backend/lab-ai.json, servi dans l'environnement Modal de l'utilisateur. Son nom n'est
     # jamais envoyé (I3 v4 : l'endpoint sert un seul modèle) ; l'identifiant ci-dessous
-    # n'existe que pour l'interface et les préférences. Fenêtre : `max_model_len` du
-    # catalogue d'oauth-hub pour les modèles de code (32 768) ; sortie bornée pour laisser
-    # la place à la spec et aux outils.
-    {'id': 'modal-code', 'provider': 'modal', 'label': 'Modèle de code du lab — votre compte Modal',
+    # n'existe que pour l'interface et les préférences. Modèle : `qwen3-4b-instruct`, généraliste
+    # (conversation et appel d'outils), pas un modèle de code ; fenêtre : son `max_model_len`
+    # au catalogue d'oauth-hub (32 768) ; sortie bornée pour laisser la place à la spec et aux outils.
+    {'id': 'modal-code', 'provider': 'modal', 'label': 'Modèle du lab (Qwen3 4B) — votre compte Modal',
      'context_window': 32_768, 'max_output': 4_096, 'tools': True},
 )
 MODELE_PAR_DEFAUT = {'claude': 'claude-sonnet-5-5', 'mistral': 'mistral-small-latest', 'albert': 'openweight-large',

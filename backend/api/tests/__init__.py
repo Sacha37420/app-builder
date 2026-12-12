@@ -19,5 +19,8 @@ from .lecture import *  # noqa: F401,F403
 from .albert import *  # noqa: F401,F403
 from .validite import *  # noqa: F401,F403
 from .modal import *  # noqa: F401,F403
-from .lab_ai_client import LabAITests  # noqa: F401 — client commun (copie du gabarit, F0)
-from .enregistrer_ia import EnregistrerIaTests  # noqa: F401
+from .lab_ai_client import LabAITests, StatusViewTests  # noqa: F401 — client commun (copie de test_lab_ai.py du gabarit, v7)
+from .enregistrer_ia import EnregistrerIaTests  # noqa: F401 — copie de test_enregistrer_ia.py du gabarit
+# `test_lab_ai_identite.py` (contrat modal-ia I3 v7) garde le nom et le contenu EXACTS du gabarit :
+# c'est le seul module `test_*.py` du paquet, la découverte le charge seule — ne pas l'importer ici
+# (il serait joué deux fois).
