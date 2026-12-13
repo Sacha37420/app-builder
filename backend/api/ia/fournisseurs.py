@@ -186,7 +186,11 @@ def appeler_openai(provider: str, cle: str, fiche: dict, systeme_stable: str, sy
             raise ErreurFournisseur(502, f'Quota du fournisseur {nom} atteint : réessayez dans quelques instants.') from exc
         raise ErreurFournisseur(502, f'L’appel au fournisseur {nom} a échoué. Vérifiez votre clé ou réessayez.') from exc
 
-    return reponse_openai(donnees, choix, message)
+    try:
+        return reponse_openai(donnees, choix, message)
+    except (AttributeError, TypeError, ValueError) as exc:
+        # Réponse 200 de forme inattendue (message, tool_calls ou contenu mal typés) : jamais 500.
+        raise ErreurFournisseur(502, f'Réponse illisible de {nom}. Réessayez dans quelques instants.') from exc
 
 
 def reponse_openai(donnees: dict, choix: dict, message: dict) -> Reponse:

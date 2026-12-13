@@ -450,6 +450,19 @@ class ChatOutilsMistralTests(_ChatBase):
 
 class ChatGardeFousTests(_ChatBase):
 
+    def test_reponse_200_mal_formee_du_fournisseur_502_sans_detail(self):
+        # Mistral / Albert : un 200 dont `message`, `tool_calls` ou `content` est mal typé
+        # donnait une exception hors du `try` de l'adaptateur, donc une 500.
+        for message in ('texte brut', {'content': '', 'tool_calls': ['x']}, {'content': [{'text': 5}]}):
+            r = mock.Mock()
+            r.raise_for_status.return_value = None
+            r.json.return_value = {'choices': [{'message': message, 'finish_reason': 'stop'}]}
+            with self.subTest(message=message):
+                resp = self.chat_mistral(r)
+                self.assertEqual(resp.status_code, 502, resp.content)
+                self.assertEqual(set(resp.json()), {'error'})
+                self.assertNotIn('cle-mistral-de-alice', resp.content.decode())
+
     def test_spec_d_autrui_ou_absente_404_sans_appel(self):
         faux = FauxClaude()
         bob = self.client_de('bob')
