@@ -375,7 +375,7 @@ class AppSpecOperationsView(APIView):
                             status=status.HTTP_409_CONFLICT)
         except patching.PatchRefuse as refus:
             return Response({'error': 'Opérations refusées — la spécification n’a pas été modifiée.',
-                             'erreurs': list(refus.erreurs)}, status=status.HTTP_400_BAD_REQUEST)
+                             'erreurs': list(refus.erreurs), 'details': refus.details}, status=status.HTTP_400_BAD_REQUEST)
         app.refresh_from_db()
         return Response({'application': _application(application), 'version': patching.version_de(app),
                          'spec': AppSpecSerializer(app).data})
@@ -396,7 +396,7 @@ class AppSpecOperationsEssaiView(APIView):
         try:
             apres = patching.essayer_operations(avant, operations)
         except patching.PatchRefuse as refus:
-            return Response({'ok': False, 'erreurs': list(refus.erreurs), 'resume': None})
+            return Response({'ok': False, 'erreurs': list(refus.erreurs), 'details': refus.details, 'resume': None})
         return Response({'ok': True, 'erreurs': [], 'resume': patching.resume_operations(avant, operations, apres)})
 
 

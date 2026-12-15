@@ -176,10 +176,12 @@ class OperationsTests(_AvecSpec):
         self.assertIn('déjà pris', erreurs[5])
 
     def test_valeur_refusee_dans_une_operation(self):
+        # Le message nomme la cible et dit ce qui est permis (App Builder v3, étape 2).
         erreurs = self.refus([up('modele', 'Produit', {'kind': 'table'})])
-        self.assertTrue(erreurs[0].startswith('opération 1 : '), erreurs)
+        self.assertTrue(erreurs[0].startswith('opération 1 (modèle « Produit ») : '), erreurs)
+        self.assertIn('permis : entity', erreurs[0])
         erreurs = self.refus([up('meta', data={'app_type': 'spring'})])
-        self.assertTrue(erreurs[0].startswith('opération 1 : '), erreurs)
+        self.assertTrue(erreurs[0].startswith('opération 1 (métadonnées) : '), erreurs)
 
     def test_l_essai_passe_par_le_serialiseur(self):
         erreurs = self.refus([up('page', 'Vitrine', {'layout': 'x' * 30})])

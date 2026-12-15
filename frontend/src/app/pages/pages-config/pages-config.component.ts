@@ -27,10 +27,11 @@ export class PagesPageComponent {
 
   readonly layouts: PageLayout[] = ['list', 'detail', 'form', 'dashboard', 'mixed', 'canvas', 'wizard', 'settings'];
   readonly interactionTypes: InteractionType[] = [
-    'click', 'form', 'navigation', 'display', 'drag', 'keyboard', 'timer', 'upload', 'realtime_event', 'other',
+    'click', 'submit', 'form', 'navigation', 'display', 'drag', 'keyboard', 'timer', 'upload', 'realtime_event', 'other',
   ];
   readonly interactionLabels: Record<InteractionType, string> = {
-    click: 'clic', form: 'formulaire', navigation: 'navigation', display: 'affichage', other: 'autre',
+    click: 'clic', submit: 'envoi de formulaire', form: 'formulaire', navigation: 'navigation',
+    display: 'affichage', other: 'autre',
     drag: 'glisser', keyboard: 'clavier', timer: 'minuterie', upload: 'envoi de fichier',
     realtime_event: 'événement temps réel',
   };

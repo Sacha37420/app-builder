@@ -69,6 +69,9 @@ Tu peux revenir en arrière ; signale toute incohérence dès que tu la vois.
 Une opération : {"op": "upsert"|"remove"|"rename", "cible": {"type": …, + localisation},
 "nouveau_nom": … (rename), "data": {…} (upsert : seulement les clés qui changent)}.
 Appliquées dans l'ordre ; une référence peut viser un élément créé par une opération précédente du lot.
+Une clé ou une valeur hors de cette table est refusée, jamais corrigée : le refus dit ce qui est
+permis et propose la bonne valeur. Avec proposer_operations, les opérations valides d'un appel sont
+retenues : renvoie seulement les opérations refusées, corrigées. Une clé à null vaut « non fournie ».
 | type | localisation | data |
 | meta | — | name, project_name, description, app_type, uses_email |
 | groupe_requis | nom | — (upsert ajoute, remove retire) |
