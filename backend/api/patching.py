@@ -26,16 +26,19 @@ from copy import deepcopy
 from django.db import transaction
 from django.utils import timezone
 
-from . import conformite
+from . import conformite, controle
 from .models import AppSpec, PatchApplication
 from .serializers import AppSpecSerializer
 
 
 class PatchRefuse(Exception):
-    """Le patch ne peut pas être appliqué ; `erreurs` dit pourquoi, ligne par ligne."""
+    """Le patch ne peut pas être appliqué ; `erreurs` dit pourquoi, ligne par ligne.
+    `details` : les mêmes refus, structurés quand ils viennent du contrôle strict
+    d'une opération ({operation, cible, chemin, recu, attendu, suggestion, message})."""
 
-    def __init__(self, erreurs):
+    def __init__(self, erreurs, details=None):
         self.erreurs = list(erreurs)
+        self.details = list(details or [])
         super().__init__(' ; '.join(self.erreurs))
 
 
@@ -84,8 +87,8 @@ _RELATIONS = {
     'm2m': 'M2M', 'manytomany': 'M2M',
     'o2o': 'O2O', 'onetoone': 'O2O',
 }
-_METHODES = ('GET', 'POST', 'PUT', 'PATCH', 'DELETE')
-_ON_DELETE = ('CASCADE', 'SET_NULL', 'PROTECT', 'DO_NOTHING')
+_METHODES = controle.METHODES
+_ON_DELETE = controle.ON_DELETE
 
 
 # ── Normalisation : ne garder que ce que le patch dit, sous une forme sûre ────
@@ -145,7 +148,10 @@ def _champ(f):
     if isinstance(f.get('max_length'), int) and not isinstance(f['max_length'], bool):
         c['max_length'] = f['max_length']
     if f.get('default') is not None:
-        c['default'] = str(f['default'])
+        # Un texte reste tel quel ; toute autre valeur est écrite en JSON (`true`,
+        # `{"a": 1}`), jamais en repr Python (`True`, `{'a': 1}`).
+        d = f['default']
+        c['default'] = d if isinstance(d, str) else json.dumps(d, ensure_ascii=False)
     if _texte(f.get('help_text')):
         c['help_text'] = _texte(f['help_text'])
     # Attributs I1 (facultatifs).
@@ -1268,17 +1274,37 @@ def _instance_de(spec):
     return AppSpec.objects.filter(pk=pk).first() if isinstance(pk, int) else None
 
 
-def essayer_operations(spec: dict, operations: list) -> dict:
-    """Applique `operations` (I2) à `spec` sans rien écrire et rend l'état
-    résultant (forme sérialisée). Lève `PatchRefuse` (refus en bloc)."""
+def _decrire(cible) -> str:
+    """« champ « total » de Achat » : ce que vise une opération, pour un message."""
+    t, nom = cible['type'], cible['nom']
+    if t == 'meta':
+        return 'métadonnées'
+    lieu = {'champ': cible['modele'], 'relation': cible['modele'], 'endpoint': cible['groupe'],
+            'interaction': cible['page'], 'pipeline': cible['page']}.get(t)
+    return f"{_LIBELLE[t]} « {nom} »" + (f' de {lieu}' if lieu else '')
+
+
+def _derouler(spec: dict, operations: list, retenir: bool):
+    """Déroule les opérations une à une. Une opération fautive est refusée avec
+    ce qui est permis ; avec `retenir`, les autres continuent sans elle.
+    Rend (état, indices retenus, erreurs, détails)."""
     if not isinstance(operations, list) or not operations:
         raise PatchRefuse(['une liste d\'opérations non vide est attendue'])
     depart = _vers_noms(spec)
     avant = _orphelins(depart) | _references_v2(depart)
     courant = deepcopy(spec) if isinstance(spec, dict) else {}
-    erreurs = []
+    erreurs, details, retenues = [], [], []
     for i, op in enumerate(operations, 1):
+        refus_stricts = controle.controler_forme(op)
         genre, cible, erreur = _lire_operation(op)
+        if erreur is None and genre == 'upsert':
+            refus_stricts += controle.controler_data(cible['type'], op.get('data'), cible['nom'])
+        if refus_stricts:
+            quoi = _decrire(cible) if cible else 'opération'
+            for r in refus_stricts:
+                details.append({'operation': i, 'cible': quoi, **r})
+            erreurs.append(f'opération {i} ({quoi}) : ' + ' ; '.join(r['message'] for r in refus_stricts))
+            continue
         if erreur is None:
             etat = _vers_noms(courant)
             existant, _parent, erreur = _localiser(etat, cible)
@@ -1290,25 +1316,45 @@ def essayer_operations(spec: dict, operations: list) -> dict:
                     erreur = f"impossible de renommer en « {_texte(op['nouveau_nom'])} » : ce nom est déjà pris"
         if erreur is None:
             try:
-                courant = fusionner(courant, _fragment(genre, cible, op.get('data'), _texte(op.get('nouveau_nom'))),
+                data = controle.sans_nuls(op.get('data'))
+                courant = fusionner(courant, _fragment(genre, cible, data, _texte(op.get('nouveau_nom'))),
                                     verifier_orphelins=False)
                 courant['id'] = spec.get('id') if isinstance(spec, dict) else None
             except PatchRefuse as refus:
                 erreur = ' ; '.join(refus.erreurs)
         if erreur is not None:
             erreurs.append(f'opération {i} : {erreur}')
-    if erreurs:
-        raise PatchRefuse(erreurs)
+            details.append({'operation': i, 'cible': _decrire(cible) if cible else 'opération', 'message': erreur})
+            continue
+        retenues.append(i)
+    if erreurs and not retenir:
+        raise PatchRefuse(erreurs, details)
+    # Contrôles d'ensemble : ils ne désignent pas une opération, donc rien n'est retenu.
     fin = _vers_noms(courant)
-    erreurs = sorted((_orphelins(fin) | _references_v2(fin)) - avant)
-    if erreurs:
-        raise PatchRefuse(erreurs)
+    globales = sorted((_orphelins(fin) | _references_v2(fin)) - avant)
+    if globales:
+        raise PatchRefuse(erreurs + globales, details)
     # Le sérialiseur a le dernier mot (longueurs, choix fermés, champ `file`…).
     donnees = {k: v for k, v in courant.items() if k in _CLES_SPEC}
     serialiseur = AppSpecSerializer(_instance_de(spec), data=donnees)
     if not serialiseur.is_valid():
-        raise PatchRefuse(_aplatir(serialiseur.errors))
-    return courant
+        raise PatchRefuse(erreurs + _aplatir(serialiseur.errors), details)
+    return courant, retenues, erreurs, details
+
+
+def essayer_operations(spec: dict, operations: list) -> dict:
+    """Applique `operations` (I2) à `spec` sans rien écrire et rend l'état
+    résultant (forme sérialisée). Lève `PatchRefuse` (refus en bloc) : chaque
+    opération fautive y est nommée, avec ce qui est permis."""
+    return _derouler(spec, operations, retenir=False)[0]
+
+
+def essayer_en_retenant(spec: dict, operations: list):
+    """Comme `essayer_operations`, mais les opérations valides sont gardées :
+    rend (état, indices retenus, erreurs, détails). Lève `PatchRefuse` seulement
+    pour une faute d'ensemble (référence morte, sérialiseur), qui ne désigne pas
+    une opération."""
+    return _derouler(spec, operations, retenir=True)
 
 
 def _trouve(spec, cible):

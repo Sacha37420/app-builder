@@ -181,7 +181,9 @@ avec essayer_operations, puis applique-les avec appliquer_operations en passant 
 lire_index (une spec modifiée entre-temps est refusée : relis-la). Pose tes questions à l'utilisateur
 toi-même (pas d'outil de choix ici). Toute application est annulable (historique, annuler). Avant de
 déclarer la spécification prête, appelle verifier_spec. lire_livrables rend le cahier des charges et la
-feuille de route qui seront remis au lab. Une erreur d'outil est un objet JSON {error, detail}.""")
+feuille de route qui seront remis au lab. Une erreur d'outil est un objet JSON {error, detail}.
+Ici, essayer_operations et appliquer_operations jugent le lot entier : un refus nomme chaque opération
+fautive (`details` : chemin, reçu, attendu, proposition) ; corrige-les et renvoie tout le lot.""")
 
 _SPEC = {'spec_id': {'type': 'integer', 'description': 'Identifiant de la spécification (lister_specs).'}}
 _OPS = {'operations': {'type': 'array', 'minItems': 1, 'maxItems': 80,
@@ -295,7 +297,8 @@ def _executer(nom: str, user: McpUser, args: dict):
         try:
             apres = patching.essayer_operations(avant, ops)
         except patching.PatchRefuse as refus:
-            return {'ok': False, 'erreurs': list(refus.erreurs), 'resume': None}
+            return {'ok': False, 'erreurs': list(refus.erreurs), 'details': refus.details, 'resume': None,
+                    'consigne': 'Corrige les opérations nommées (chaque refus dit ce qui est permis) et réessaie.'}
         return {'ok': True, 'erreurs': [], 'resume': patching.resume_operations(avant, ops, apres),
                 'base_version': patching.version_de(app)}
     if nom == 'appliquer_operations':
@@ -310,7 +313,7 @@ def _executer(nom: str, user: McpUser, args: dict):
             raise ErreurOutil('version_perimee', 'La spécification a changé : relis-la (lire_index).',
                               version=patching.version_de(app))
         except patching.PatchRefuse as refus:
-            raise ErreurOutil('refus', list(refus.erreurs))
+            raise ErreurOutil('refus', list(refus.erreurs), details=refus.details)
         app.refresh_from_db()
         return {'application': _application(application), 'version': patching.version_de(app)}
     if nom == 'historique':

@@ -110,7 +110,7 @@ def plafonne(objet) -> tuple[str, bool]:
     return texte, False
 
 
-_PREFIXE = re.compile(r'^opération (\d+) : ')
+_PREFIXE = re.compile(r'^opération (\d+)(?= : | \()')
 
 
 def renumeroter(erreurs, decalage: int) -> list[str]:
@@ -121,7 +121,8 @@ def renumeroter(erreurs, decalage: int) -> list[str]:
         m = _PREFIXE.match(e)
         if m and decalage:
             i = int(m.group(1)) - decalage
-            e = (f'opération {i} : ' if i >= 1 else 'proposition précédente : ') + e[m.end():]
+            reste = e[m.end():]
+            e = f'opération {i}{reste}' if i >= 1 else 'proposition précédente' + reste
         sortie.append(e)
     return sortie
 
@@ -185,19 +186,36 @@ class EtatDuTour:
             self.echecs_consecutifs += 1
             return compact({'error': 'operations', 'detail': 'Trop d’opérations pour un tour : propose moins à la fois.'}), True
         lot = self.operations + nouvelles
+        deja = len(self.operations)
         try:
-            apres = patching.essayer_operations(self.spec, lot)
+            apres, retenues, erreurs, _details = patching.essayer_en_retenant(self.spec, lot)
         except patching.PatchRefuse as refus:
             self.echecs_consecutifs += 1
-            erreurs = renumeroter(refus.erreurs, len(self.operations))
+            erreurs = renumeroter(refus.erreurs, deja)
             self.erreurs = erreurs
             return compact({'error': 'refus', 'detail': erreurs,
                             'consigne': 'Rien n’a été retenu de ce lot : corrige et propose-le à nouveau.'}), True
+        gardees = [lot[i - 1] for i in retenues]
+        nouvelles_gardees = [lot[i - 1] for i in retenues if i > deja]
+        resume_lot = (patching.resume_operations(self.etat, nouvelles_gardees, apres) if nouvelles_gardees
+                      else {'texte': '', 'destructive': False})
+        self.operations = gardees
+        self.etat = apres
+        if erreurs:
+            # Une faute ne fait plus tout réécrire : les opérations valides sont gardées,
+            # seules les fautives sont à renvoyer (un petit modèle dérive en réécrivant tout).
+            self.echecs_consecutifs = 0 if nouvelles_gardees else self.echecs_consecutifs + 1
+            erreurs = renumeroter(erreurs, deja)
+            self.erreurs = erreurs
+            retenues_ici = [i - deja for i in retenues if i > deja]
+            refusees = [i for i in range(1, len(nouvelles) + 1) if i not in retenues_ici]
+            consigne = ('Opérations retenues : ' + (', '.join(map(str, retenues_ici)) or 'aucune')
+                        + '. Renvoie seulement les opérations ' + ', '.join(map(str, refusees))
+                        + ' corrigées (les retenues ne sont pas à renvoyer).')
+            return compact({'error': 'refus_partiel', 'detail': erreurs, 'retenues': retenues_ici,
+                            'resume': resume_lot.get('texte', ''), 'consigne': consigne}), True
         self.echecs_consecutifs = 0
         self.erreurs = []
-        resume_lot = patching.resume_operations(self.etat, nouvelles, apres)
-        self.operations = lot
-        self.etat = apres
         return plafonne({'ok': True, 'resume': resume_lot.get('texte', ''),
                          'destructive': bool(resume_lot.get('destructive')),
                          'operations_retenues_ce_tour': len(self.operations)})

@@ -1,7 +1,7 @@
 // ── Types de base ──────────────────────────────────────────────────────────────
 
 export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
-export type InteractionType = 'click' | 'form' | 'navigation' | 'display' | 'other'
+export type InteractionType = 'click' | 'form' | 'navigation' | 'display' | 'other' | 'submit'
   | 'drag' | 'keyboard' | 'timer' | 'upload' | 'realtime_event';
 export type OperationType = 'list' | 'create' | 'retrieve' | 'update' | 'partial_update' | 'delete' | 'custom';
 export type PageLayout = 'list' | 'detail' | 'form' | 'dashboard' | 'mixed' | 'canvas' | 'wizard' | 'settings';

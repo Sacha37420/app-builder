@@ -273,6 +273,19 @@ du lab). [C] constaté, [D] déduit.
 - [x] `python manage.py test` : `CoherenceCroiseeTests` (un écart provoqué par code, spec cohérente ⇒ aucun avertissement, codes dans la liste fermée, spec mal formée sans erreur) ; `VerifierTests` restreint au contrat I3
 **Vérifié le :** 2026-12-15 — `ESSAI_SRC=<clone> bash chantiers/tests/essai.sh app-builder` : 405 tests OK. Sur les specs réelles : pro-domicile (id 24) 86 avertissements de cohérence (43 `acces_sans_route`, 21 `defaut_litteral_python`, 17 `reponse_non_ecrite` regroupés, 4 `schema_crud_hors_modele`, 1 `defaut_json_invalide`), contre 310 cas bruts du brouillon ; bibliothèque d'essai (id 22) 7, dont la transition `rendre` vers une route absente. Non déployé.
 
+## Lot 19 — App Builder v3, étape 2 : fin des corrections silencieuses   ·   statut : livré
+**Objectif :** une IA qui se trompe en écrivant la spec apprend ce qui est permis ; aucune faute ne devient une décision (un type inconnu devenait du texte, un `on_delete` mal écrit une suppression en cascade, `maxLength` était ignoré). `chantiers/app-builder-v3/SYNTHESE-FINALE.md`, §3 étape 2.
+**Tâches :**
+- [x] `api/controle.py` : contrôle strict du `data` de chaque upsert, par genre de cible (la table des opérations du prompt) ; clé inconnue, valeur hors liste fermée ou mal typée ⇒ refus `{operation, cible, chemin, recu, attendu, suggestion, message}` ; chemins nommés (`data.fields[total].type`) ; toutes les fautes d'une opération d'un coup ; clé à `null` = non fournie ; `name` égal au nom de la cible toléré, différent refusé (renommage déguisé)
+- [x] Listes fermées ajoutées : types d'interaction (dont `submit`), étapes d'endpoint et de pipeline, types de composant, genres de règle, `auth`/`called_from` d'API externe, contraintes
+- [x] `patching._derouler` : `essayer_operations` reste tout ou rien (écriture en base, MCP, API) ; `essayer_en_retenant` garde les opérations valides. `PatchRefuse.details` rendu par le MCP et l'API (`details`)
+- [x] Chat : `proposer_operations` retient les opérations valides et ne fait renvoyer que les fautives (`refus_partiel`, `retenues`, consigne) ; un appel sans aucune opération valide compte un échec
+- [x] Défaut d'un champ écrit en JSON (`true`, `{"a": 1}`), plus en repr Python ; tolérance (synonymes) gardée pour les anciens patchs (`POST /api/apps/<id>/patch/`)
+- [x] Prompt et instructions MCP : refus au lieu de corrections, retenue côté chat, lot entier côté MCP ; frontend : `submit` dans `InteractionType`
+**Tests à passer avant de clore le lot :**
+- [x] `python manage.py test` : `ControleStrictTests` (`type: "monnaie"` refusé, proposition `decimal` ; `on_delete: "SET_NUL"` refusé, plus de CASCADE ; synonymes ; clés inconnues ; valeurs mal typées ; `null`) et `RetenueDesOperationsTests` (2 opérations sur 3 retenues, renvoi de la seule fautive)
+**Vérifié le :** 2026-12-15 — `ESSAI_SRC=<clone> bash chantiers/tests/essai.sh app-builder` : 423 tests OK (lots 18 et 19). Aller-retour sur les specs réelles : chaque élément relu par `lire_elements` puis renvoyé tel quel en opération passe le contrôle strict (pro-domicile : 858 opérations, 0 refus ; bibliothèque d'essai : 17, 0 refus). `npx tsc --noEmit -p tsconfig.app.json` sans erreur. Non déployé.
+
 ## Mise en service — chantier « failles » (2026-11-01)
 Les mentions « non déployé » ci-dessus datent d'avant cette mise en service. Image construite pendant
 que l'ancienne tournait, `scripts/app-test.sh` : 167 tests OK, puis `up -d --no-build` ; ports
