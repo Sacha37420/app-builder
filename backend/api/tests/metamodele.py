@@ -3,7 +3,7 @@ from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
 from django.test import SimpleTestCase, TransactionTestCase
 
-from api import conformite, patching
+from api import coherence, conformite, patching
 from api.models import AppSpec
 
 from .socle import Base, _spec_complete
@@ -253,7 +253,8 @@ class VerifierTests(SimpleTestCase):
         spec['business_rules'].append({'title': 'Valide', 'kind': 'validation'})
         spec['jobs'].append({'name': 'Sans', 'kind': 'async'})
         spec['data_models'][0]['access']['rules'].append({'action': 'delete', 'who': ['role:inconnu']})
-        codes = {a['code'] for a in conformite.verifier(spec)['avertissements']}
+        # Contrat I3 seulement : la cohérence croisée (v3, `api/coherence.py`) a ses propres tests.
+        codes = {a['code'] for a in conformite.verifier(spec)['avertissements']} - set(coherence.CODES)
         self.assertEqual(codes, {'modele_sans_access', 'role_hors_porte', 'role_inconnu', 'regle_sans_endpoint',
                                  'enum_sans_values', 'etat_sans_transition', 'job_sans_declencheur',
                                  'endpoint_non_jwt_sans_raison', 'geometry_sans_postgis'})
@@ -261,7 +262,12 @@ class VerifierTests(SimpleTestCase):
             self.assertEqual(set(a), {'code', 'message', 'element'})
 
     def test_spec_bien_decrite_sans_avertissement(self):
-        self.assertEqual(conformite.verifier(spec_v2())['avertissements'], [])
+        # spec_v2 n'est « bien décrite » qu'au sens du contrat I3 : la cohérence croisée y trouve, à raison,
+        # un champ d'état qui n'est pas une enum, une route de transition absente et des réponses non écrites.
+        self.assertEqual([a for a in conformite.verifier(spec_v2())['avertissements']
+                          if a['code'] not in coherence.CODES], [])
+        self.assertTrue({'etat_incoherent', 'reference_non_resolue', 'reponse_non_ecrite'}
+                        <= {a['code'] for a in conformite.verifier(spec_v2())['avertissements']})
 
 
 class MigrationMetamodeleV2Tests(TransactionTestCase):

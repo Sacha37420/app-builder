@@ -262,6 +262,17 @@ du lab). [C] constaté, [D] déduit.
 - [ ] Navigateur réel : bandeau et erreur sur le chat et la page « Intelligence artificielle », à 390 et 1280 px
 **Vérifié le :** 2026-12-12 — `ESSAI_SRC=<clone> bash chantiers/tests/essai.sh app-builder` : 379 tests OK (dont `LabAIIdentiteTests` 2, `ModalEtatTests` 6, `ModalErreursTests` avec les états v7) ; contre-épreuve : un octet ajouté à `lab_ai.py` ⇒ seul `test_lab_ai_identique_au_gabarit` échoue (379 joués, 1 échec). `npx ng build` sans erreur (avertissements de budget de style et CommonJS déjà présents) ; `lab-ai.spec.ts` sous Node : 9/9. Non déployé (ordre : oauth-hub v7 d'abord).
 
+## Lot 18 — App Builder v3, étape 1 : cohérence croisée de la spec   ·   statut : livré
+**Objectif :** une spec dont les parties se contredisent (accès sans route, cycle de vie et champ d'état en désaccord, route citée absente, contrainte sur un champ absent…) le dit avant la remise, pour qu'une IA légère qui code un lot n'ait pas à trancher seule (`chantiers/app-builder-v3/SYNTHESE-FINALE.md`, §3 étape 1).
+**Tâches :**
+- [x] `api/coherence.py` : 20 codes (liste fermée `coherence.CODES`), chaque message dit ce qui serait juste ; repris du brouillon `verif_coherence.py` de l'étude, sans ses faux positifs (champ propriétaire implicite `owner_field`/`owner_email`, `config.source` qui n'est pas une convention du format, `json` sans forme que la v2 ne sait pas exprimer)
+- [x] Branché sur `conformite.avertissements` : rendu par `verifier_spec` (MCP et IA intégrée) ; **avertissements seulement** (décision D7 recommandée : une spec déjà « prête » le reste, aucun blocage ajouté, `/api/apps/<id>/lab/` et la remise inchangés)
+- [x] Références que le patch refuse déjà à l'introduction (`patching._references_v2`) signalées aussi sur une spec plus ancienne qui les porte
+- [x] Réponses non écrites regroupées par groupe d'endpoints (une ligne par groupe, pas par route)
+**Tests à passer avant de clore le lot :**
+- [x] `python manage.py test` : `CoherenceCroiseeTests` (un écart provoqué par code, spec cohérente ⇒ aucun avertissement, codes dans la liste fermée, spec mal formée sans erreur) ; `VerifierTests` restreint au contrat I3
+**Vérifié le :** 2026-12-15 — `ESSAI_SRC=<clone> bash chantiers/tests/essai.sh app-builder` : 405 tests OK. Sur les specs réelles : pro-domicile (id 24) 86 avertissements de cohérence (43 `acces_sans_route`, 21 `defaut_litteral_python`, 17 `reponse_non_ecrite` regroupés, 4 `schema_crud_hors_modele`, 1 `defaut_json_invalide`), contre 310 cas bruts du brouillon ; bibliothèque d'essai (id 22) 7, dont la transition `rendre` vers une route absente. Non déployé.
+
 ## Mise en service — chantier « failles » (2026-11-01)
 Les mentions « non déployé » ci-dessus datent d'avant cette mise en service. Image construite pendant
 que l'ancienne tournait, `scripts/app-test.sh` : 167 tests OK, puis `up -d --no-build` ; ports
