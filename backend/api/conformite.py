@@ -205,7 +205,8 @@ def avertissements(spec: dict) -> list[dict]:
 
     Codes : `modele_sans_access`, `role_hors_porte`, `role_inconnu`,
     `regle_sans_endpoint`, `enum_sans_values`, `etat_sans_transition`,
-    `job_sans_declencheur`, `endpoint_non_jwt_sans_raison`, `geometry_sans_postgis`.
+    `job_sans_declencheur`, `endpoint_non_jwt_sans_raison`, `geometry_sans_postgis`, puis ceux de la
+    cohérence croisée (`coherence.CODES`).
     """
     resultat = []
 
@@ -266,7 +267,9 @@ def avertissements(spec: dict) -> list[dict]:
     for j in _dicts(spec.get('jobs')):
         if not (isinstance(j.get('trigger'), str) and j['trigger'].strip()):
             averti('job_sans_declencheur', f"La tâche « {j.get('name')} » n'a pas de déclencheur (`trigger`).", j.get('name'))
-    return resultat
+
+    from . import coherence  # import tardif, comme `references_orphelines`
+    return resultat + coherence.avertissements(spec)
 
 
 def verifier(spec: dict) -> dict:
