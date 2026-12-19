@@ -167,7 +167,7 @@ def appeler_openai(provider: str, cle: str, fiche: dict, systeme_stable: str, sy
     try:
         resp = http_requests.post(_url_chat(provider), headers={'Authorization': f'Bearer {cle}',
                                                                 'Content-Type': 'application/json'},
-                                  json=payload, timeout=(10, max(timeout, 5)))
+                                  json=payload, timeout=(10, max(timeout, 5)), allow_redirects=False)
         resp.raise_for_status()
         donnees = resp.json()
         choix = donnees['choices'][0]
