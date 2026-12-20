@@ -365,7 +365,10 @@ class AppSpecOperationsView(APIView):
                              'erreurs': ['operations : une liste non vide d’objets est attendue.']},
                             status=status.HTTP_400_BAD_REQUEST)
         base = donnees.get('base_version')
-        base = base if isinstance(base, str) and base else None
+        if not isinstance(base, str) or not base:
+            return Response({'error': 'Corps attendu : {"operations": [...], "base_version": "v:…"}.',
+                             'erreurs': ['base_version : la version lue (GET /api/apps/<id>/) est attendue.']},
+                            status=status.HTTP_400_BAD_REQUEST)
         try:
             application = patching.appliquer_operations(app, operations, base)
         except patching.VersionPerimee:

@@ -616,6 +616,12 @@ class OperationsVuesTests(_ChatBase):
         self.assertEqual(resp.status_code, 400)
         self.assertTrue(resp.json()['erreurs'])
 
+    def test_application_sans_base_version_refusee(self):
+        for corps in ({'operations': [OP_VALIDE]}, {'operations': [OP_VALIDE], 'base_version': ''}):
+            with self.subTest(corps=corps):
+                self.assertEqual(self.alice.post(self.url(), corps, format='json').status_code, 400)
+        self.assertFalse(PatchApplication.objects.filter(app_id=self.app_id).exists())
+
     def test_corps_refuses_et_spec_d_autrui(self):
         for corps in ({}, {'operations': []}, {'operations': 'x'}, {'operations': [1]}):
             self.assertEqual(self.alice.post(self.url(), corps, format='json').status_code, 400)

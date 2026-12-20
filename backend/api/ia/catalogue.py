@@ -70,7 +70,8 @@ def lire(provider: str, cle: str) -> list[dict] | None:
     if memo is not None:
         return memo
     try:
-        resp = http_requests.get(f"{f['url']}/models", headers={'Authorization': f'Bearer {cle}'}, timeout=(5, 10))
+        resp = http_requests.get(f"{f['url']}/models", headers={'Authorization': f'Bearer {cle}'}, timeout=(5, 10),
+                                 allow_redirects=False)
         resp.raise_for_status()
         donnees = resp.json()
         bruts = donnees.get('data') if isinstance(donnees, dict) else donnees

@@ -67,6 +67,15 @@ class AlbertTests(_ChatBase):
         self.assertEqual(budget.modele('albert')['id'], 'openweight-large')
         self.assertTrue(budget.modele('albert')['tools'])
 
+    def test_aucune_redirection_suivie(self):
+        resp = self.chat_albert(rep_mistral('Bonjour.'))
+        self.assertEqual(resp.status_code, 200, resp.content)
+        self.assertIs(self.post.call_args.kwargs.get('allow_redirects'), False)
+        with mock.patch.object(catalogue.http_requests, 'get',
+                               return_value=rep_modeles({'id': 'm', 'type': 'text-generation'})) as get:
+            catalogue.lire('albert', 'cle-sans-cache')
+        self.assertIs(get.call_args.kwargs.get('allow_redirects'), False)
+
     def test_boucle_d_outils_complete_sur_albert(self):
         resp = self.chat_albert(
             rep_mistral('', [('t1', 'lire_elements', json.dumps({'section': 'modeles', 'noms': ['Produit']}))]),
