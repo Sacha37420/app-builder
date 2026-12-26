@@ -791,6 +791,18 @@ class PatchHistoriqueTests(_PatchBase):
         self.assertEqual(self.alice.post(f"{self.historique}{premiere['id']}/undo/").status_code, 200)
         self.assertEqual([m['name'] for m in self.relire()['data_models']], ['Produit'])
 
+    def test_annulation_refusee_si_la_spec_a_ete_modifiee_depuis(self):
+        # Relecture « services » du 2026-12-27 : annuler rendait l'instantané d'avant le patch
+        # et effaçait sans trace ce que l'éditeur avait enregistré depuis.
+        application = self.appliquer({'data_models': [{'name': 'Client'}]})
+        spec = self.relire()
+        spec['description'] = 'modifiée à la main après le patch'
+        self.assertEqual(self.alice.put(f"/api/apps/{self.spec['id']}/", spec, format='json').status_code, 200)
+        self.assertEqual(self.alice.post(f"{self.historique}{application['id']}/undo/").status_code, 409)
+        relue = self.relire()
+        self.assertEqual(relue['description'], 'modifiée à la main après le patch')
+        self.assertIn('Client', [m['name'] for m in relue['data_models']])
+
     def test_l_historique_d_autrui_est_ferme(self):
         application = self.appliquer({'data_models': [{'name': 'Client'}]})
         bob = self.client_de('bob')
