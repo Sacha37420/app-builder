@@ -86,8 +86,13 @@
       <div class="intro">
         <p class="intro-main">
           Décrivez votre application en quelques phrases.<br>
-          <strong>L'agent propose des modifications</strong> que vous relisez puis appliquez d'un clic
-          (et annulez si besoin) — sans connaître Django ou Angular.
+          @if (provider() === 'modal') {
+            <strong>L'agent écrit directement la spécification</strong> ; chaque modification s'annule d'un clic,
+            et une suppression vous est toujours soumise.
+          } @else {
+            <strong>L'agent propose des modifications</strong> que vous relisez puis appliquez d'un clic
+            (et annulez si besoin) — sans connaître Django ou Angular.
+          }
         </p>
         @if (ai.current()?.key_required === false) {
           <div class="intro-warning">
@@ -163,7 +168,7 @@
 
             @if (p.erreurs.length) {
               <div class="patch-errors" role="alert">
-                <strong>Le contrôle du serveur refuse cette proposition :</strong>
+                <strong>{{ p.operations.length ? 'Une partie a été refusée par le contrôle :' : 'Le contrôle du serveur refuse cette proposition :' }}</strong>
                 <ul>@for (e of p.erreurs; track $index) { <li>{{ e }}</li> }</ul>
               </div>
             }
@@ -175,9 +180,9 @@
             }
 
             <div class="patch-actions">
-              @if (etat === 'proposed' && !p.erreurs.length) {
+              @if (etat === 'proposed' && p.operations.length) {
                 <button type="button" class="btn-merge" (click)="apply($index)" [disabled]="patchBusy() || loading()">
-                  Appliquer
+                  {{ p.erreurs.length ? 'Appliquer ce qui est valide' : 'Appliquer' }}
                 </button>
               }
               @if ((etat === 'proposed' && p.erreurs.length) || etat === 'refused') {
@@ -193,7 +198,7 @@
             @if (etat === 'stale') {
               <p class="patch-hint">La spécification a changé depuis cette proposition : elle a été rechargée, rien n'a été appliqué.</p>
             }
-            @if (etat === 'proposed') {
+            @if (etat === 'proposed' && p.operations.length) {
               <p class="patch-hint">Rien n'est modifié tant que vous n'appliquez pas. Toute application s'annule.</p>
             }
           </div>

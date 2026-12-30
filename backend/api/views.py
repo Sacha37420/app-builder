@@ -8,7 +8,7 @@ from rest_framework.views import APIView
 
 from . import budget, conformite, patching
 from .ia import catalogue as catalogue_ia
-from .ia import boucle, differe, fournisseurs
+from .ia import boucle, differe, direct, fournisseurs
 from .lab_ai import LabAIError
 from .models import AiKeyVault, AppSpec, PatchApplication
 from .serializers import AppSpecSerializer
@@ -72,6 +72,8 @@ def _preparer(donnees, spec: dict) -> dict:
     model = (model.strip() or None) if isinstance(model, str) else None
     fiche = budget.modele(provider, model)
     tous = budget.nettoyer(donnees.get('messages'))
+    if fiche.get('direct'):
+        tous = direct.alleger(tous)
     vide = boucle.mesure(fiche, spec, [])
     place = vide['available_tokens'] - vide['system_tokens']
     messages, retires = budget.borner(tous, place)

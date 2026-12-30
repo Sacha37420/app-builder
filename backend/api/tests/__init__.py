@@ -26,3 +26,4 @@ from .enregistrer_ia import EnregistrerIaTests  # noqa: F401 — copie de test_e
 # `test_lab_ai_identite.py` (contrat modal-ia I3 v7) garde le nom et le contenu EXACTS du gabarit :
 # c'est le seul module `test_*.py` du paquet, la découverte le charge seule — ne pas l'importer ici
 # (il serait joué deux fois).
+from .direct import *  # noqa: F401,F403

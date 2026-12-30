@@ -223,6 +223,15 @@ def reponse_openai(donnees: dict, choix: dict, message: dict) -> Reponse:
     return Reponse(texte=contenu.strip(), appels=appels, arret=arret, usage=usage, message_assistant=assistant)
 
 
+def en_appel(r: Reponse, nom: str, entree: dict) -> Reponse:
+    """La même réponse, son texte devenu un appel d'outil (rejouable tel quel dans le tour)."""
+    ident = 'texte-libre'
+    brut = {'id': ident, 'type': 'function',
+            'function': {'name': nom, 'arguments': json.dumps(entree, ensure_ascii=False)}}
+    return Reponse(texte='', appels=[Appel(id=ident, nom=nom, entree=entree)], arret='outils', usage=r.usage,
+                   message_assistant={'role': 'assistant', 'content': '', 'tool_calls': [brut]})
+
+
 def appeler_mistral(cle: str, fiche: dict, systeme_stable: str, systeme_variable: str, messages: list,
                     outils: list | None, max_tokens: int, timeout: float, format_json=False) -> Reponse:
     return appeler_openai('mistral', cle, fiche, systeme_stable, systeme_variable, messages, outils,

@@ -89,7 +89,9 @@ MODELES = (
     # (conversation et appel d'outils), pas un modèle de code ; fenêtre : son `max_model_len`
     # au catalogue d'oauth-hub (32 768) ; sortie bornée pour laisser la place à la spec et aux outils.
     {'id': 'modal-code', 'provider': 'modal', 'label': 'Modèle du lab (Qwen3 4B) — votre compte Modal',
-     'context_window': 32_768, 'max_output': 4_096, 'tools': True},
+     'context_window': 32_768, 'max_output': 4_096, 'tools': True,
+     # Petit modèle : outils par intention, appel d'outil imposé (api/ia/direct.py).
+     'direct': True},
 )
 MODELE_PAR_DEFAUT = {'claude': 'claude-sonnet-5-5', 'mistral': 'mistral-small-latest', 'albert': 'openweight-large',
                      'modal': 'modal-code'}

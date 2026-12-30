@@ -351,6 +351,8 @@ export interface ChatProposal {
   resume: OperationsSummary;
   base_version: string;
   erreurs: string[];
+  /** Modèle léger : rien n'est retiré, l'interface applique d'elle-même (annulable). */
+  auto?: boolean;
 }
 
 export interface ChatChoices { question?: string; multiple: boolean; items: string[]; }

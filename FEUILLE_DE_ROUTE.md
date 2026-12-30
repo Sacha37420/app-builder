@@ -296,7 +296,21 @@ du lab). [C] constaté, [D] déduit.
 **Tests à passer avant de clore le lot :**
 - [x] `ModalDiffereTests`, `ModalRuntimeTests` ; `etat-modele.spec.ts` sous Node ; `npx ng build`
 - [ ] Ⓟ Un vrai démarrage à froid suivi de bout en bout (après la mise en service d'oauth-hub, lot 7)
-**Vérifié le :** 2026-12-30 — non déployé (oauth-hub lot 7 d'abord). 438 tests backend OK ; 6/6 sous Node ; Chromium jetable contre la page construite, API et Keycloak simulés : 19 contrôles verts (attente, coupure réseau d'une lecture, plantage, arrêt, 502, tour perdu, page quittée, 390 px).
+**Vérifié le :** 2026-12-30 — mis en service le 2026-12-30 (après oauth-hub lot 7). 438 tests backend OK ; 6/6 sous Node ; Chromium jetable contre la page construite, API et Keycloak simulés : 19 contrôles verts (attente, coupure réseau d'une lecture, plantage, arrêt, 502, tour perdu, page quittée, 390 px).
+
+## Lot 21 — IA du lab : un agent qui écrit au lieu d'en parler   ·   statut : livré
+**Objectif :** que le modèle de l'IA du lab (Qwen3 4B) se serve de ses outils, tout de suite et sans erreur de forme. Constat du 2026-12-30 : 35 messages, 0 modèle créé — opérations décrites en prose, « appliqué » annoncé à tort, accord redemandé à chaque message, vrais appels refusés pour un accent ou une clé en trop.
+**Tâches :**
+- [x] Mode direct (`api/ia/direct.py`, fiche `direct: True` de `budget.MODELES`, moteur `modal` seul) : dix outils par intention, appel d'outil imposé (`tool_choice: required`, repli `auto` si le serveur le refuse), `repondre` termine le tour
+- [x] Forme corrigée par le serveur (accents, casse, types, relation vers un modèle pas encore créé) ; un groupe d'accès n'est retenu que si l'utilisateur l'a nommé
+- [x] Réponse sans écriture renvoyée une fois au modèle ; prétention maintenue ⇒ démentie dans la réponse
+- [x] Contexte : règles et outils raccourcis, 8 derniers messages, réponses passées coupées à 300 caractères
+- [x] Interface : une proposition sans suppression (`auto`) s'applique d'elle-même, annulable ; une suppression attend toujours l'accord
+- [x] Interface, tous fournisseurs : « Demander une correction » envoyait une liste vide ; un refus partiel empêchait d'appliquer ce qui était valide
+**Tests à passer avant de clore le lot :**
+- [x] `DirectTests`, `DirectTourTests` ; suite backend entière ; `npx ng build`
+- [ ] Ⓟ Une vraie conversation sur Modal après la mise en service
+**Vérifié le :** 2026-12-30 — non déployé. 453 tests backend OK, `ng build` OK, Chromium jetable : 10 contrôles verts (application automatique, suppression à valider, refus partiel, correction, refus à l'application). **Non éprouvé avec le vrai modèle** : le processeur de l'hôte ne le fait pas tourner en un temps utile ; `tool_choice: required` est documenté pour vLLM ≥ 0.8.3 (lab : 0.21.0).
 
 ## Mise en service — chantier « failles » (2026-11-01)
 Les mentions « non déployé » ci-dessus datent d'avant cette mise en service. Image construite pendant

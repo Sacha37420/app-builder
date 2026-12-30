@@ -131,6 +131,9 @@ class EtatDuTour:
     """Ce que le tour a accumulé : la spec de départ (lue en base), l'état après
     les propositions acceptées à blanc, les opérations retenues, les échecs."""
 
+    NOMS = NOMS
+    MAX_LOT = MAX_OPERATIONS * 2
+
     def __init__(self, spec: dict):
         self.spec = spec
         self.etat = spec
@@ -144,7 +147,7 @@ class EtatDuTour:
 
     def executer(self, nom: str, entree) -> tuple[str, bool]:
         """(contenu, is_error) — jamais d'exception vers la boucle."""
-        if nom not in NOMS:
+        if nom not in self.NOMS:
             return compact({'error': 'outil_inconnu', 'detail': f'Outil inconnu : {nom}.'}), True
         if not isinstance(entree, dict):
             return compact({'error': 'arguments', 'detail': 'Arguments illisibles : un objet JSON est attendu.'}), True
@@ -182,7 +185,7 @@ class EtatDuTour:
         if not isinstance(nouvelles, list) or not nouvelles or not all(isinstance(o, dict) for o in nouvelles):
             self.echecs_consecutifs += 1
             return compact({'error': 'operations', 'detail': 'operations : une liste non vide d’objets est attendue.'}), True
-        if len(self.operations) + len(nouvelles) > MAX_OPERATIONS * 2:
+        if len(self.operations) + len(nouvelles) > self.MAX_LOT:
             self.echecs_consecutifs += 1
             return compact({'error': 'operations', 'detail': 'Trop d’opérations pour un tour : propose moins à la fois.'}), True
         lot = self.operations + nouvelles
