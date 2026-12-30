@@ -8,7 +8,7 @@ from rest_framework.views import APIView
 
 from . import budget, conformite, patching
 from .ia import catalogue as catalogue_ia
-from .ia import boucle, fournisseurs
+from .ia import boucle, differe, fournisseurs
 from .lab_ai import LabAIError
 from .models import AiKeyVault, AppSpec, PatchApplication
 from .serializers import AppSpecSerializer
@@ -309,9 +309,26 @@ class AIChatView(APIView):
         # Refus AVANT l'appel : une requête qui ne tient pas est perdue d'avance.
         if not contexte['fits']:
             return trop_long
+        version = patching.version_de(app)
+
+        def jouer(suivi=None):
+            reponse = self._jouer(provider, fiche, contexte, trop_long, cle=api_key, spec=spec, messages=messages,
+                                  base_version=version, debut=debut, suivi=suivi)
+            return reponse.status_code, reponse.data
+
+        # IA du lab, à la demande de l'interface : en tâche de fond, sans limite de durée (api/ia/differe.py).
+        if request.data.get('differe') is True and not budget.avec_cle(provider):
+            suivi = differe.lancer(request.user.email, api_key, jouer)
+            if suivi is None:
+                return _erreur_ia(LabAIError('unavailable'))
+            return Response({'tour': suivi.id}, status=status.HTTP_202_ACCEPTED)
+        statut, corps = jouer()
+        return Response(corps, status=statut)
+
+    @staticmethod
+    def _jouer(provider, fiche, contexte, trop_long, **demande) -> Response:
         try:
-            tour = boucle.tour(fiche=fiche, cle=api_key, spec=spec, messages=messages,
-                               base_version=patching.version_de(app), debut=debut)
+            tour = boucle.tour(fiche=fiche, **demande)
         except fournisseurs.ErreurFournisseur as exc:
             if exc.depassement:
                 return trop_long
@@ -324,6 +341,27 @@ class AIChatView(APIView):
         return Response({'content': tour['content'], 'provider': provider, 'model': fiche['id'],
                          'choices': tour['choices'], 'proposal': tour['proposal'],
                          'truncated': tour['truncated'], 'context': contexte, 'usage': tour['usage']})
+
+
+class ChatTourView(APIView):
+    """GET|DELETE /api/chat/tours/<id>/ — suivre ou abandonner un tour en tâche de fond (api/ia/differe.py)."""
+
+    def get(self, request, tour: str):
+        suivi = differe.lire(tour, request.user.email, request.auth)
+        if suivi is None:
+            return Response({'error': 'Réponse perdue : le serveur a redémarré.', 'code': 'tour_perdu'},
+                            status=status.HTTP_404_NOT_FOUND)
+        if suivi.resultat is None:
+            corps = {'etat': 'en_cours'}
+        else:
+            corps = {'etat': 'fini', 'statut': suivi.resultat[0], 'reponse': suivi.resultat[1]}
+        reponse = Response(corps)
+        reponse['Cache-Control'] = 'no-store'
+        return reponse
+
+    def delete(self, request, tour: str):
+        differe.annuler(tour, request.user.email)
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class AppSpecChatHistoryView(APIView):

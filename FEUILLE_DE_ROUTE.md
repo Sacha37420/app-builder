@@ -286,6 +286,18 @@ du lab). [C] constaté, [D] déduit.
 - [x] `python manage.py test` : `ControleStrictTests` (`type: "monnaie"` refusé, proposition `decimal` ; `on_delete: "SET_NUL"` refusé, plus de CASCADE ; synonymes ; clés inconnues ; valeurs mal typées ; `null`) et `RetenueDesOperationsTests` (2 opérations sur 3 retenues, renvoi de la seule fautive)
 **Vérifié le :** 2026-12-15 — `ESSAI_SRC=<clone> bash chantiers/tests/essai.sh app-builder` : 423 tests OK (lots 18 et 19). Aller-retour sur les specs réelles : chaque élément relu par `lire_elements` puis renvoyé tel quel en opération passe le contrôle strict (pro-domicile : 858 opérations, 0 refus ; bibliothèque d'essai : 17, 0 refus). `npx tsc --noEmit -p tsconfig.app.json` sans erreur. Non déployé.
 
+## Lot 20 — IA du lab : plus de limite de 90 s, état du modèle visible   ·   statut : livré
+**Objectif :** ne plus voir « Le modèle démarre, réessayez » ni « Le modèle n'a pas répondu à temps ». Constat du 2026-12-30 : le modèle met 3 à 4 min à démarrer, un tour entier devait tenir en 90 s.
+**Tâches :**
+- [x] Tour en tâche de fond pour le moteur `modal` (`api/ia/differe.py`) : `POST /api/chat/` avec `differe: true` ⇒ 202, `GET`/`DELETE /api/chat/tours/<id>/` ; aucune horloge de tour ; arrêt si plus personne ne lit (2 min) ; bornes de sûreté de 15 min (modèle qui ne démarre jamais, connexion morte)
+- [x] `GET /api/ai-runtime/` (`api/ia/etat.py`) : relais de l'état d'oauth-hub ; affiché en tête du chat (`shared/etat-modele/`), suivi pendant un envoi
+- [x] Plantage du modèle pendant un envoi : envoi arrêté, cause dite, message rendu à la saisie ; bouton « Arrêter »
+- [x] Serveur d'App Builder coupé ou relancé : dit comme tel, message rendu à la saisie
+**Tests à passer avant de clore le lot :**
+- [x] `ModalDiffereTests`, `ModalRuntimeTests` ; `etat-modele.spec.ts` sous Node ; `npx ng build`
+- [ ] Ⓟ Un vrai démarrage à froid suivi de bout en bout (après la mise en service d'oauth-hub, lot 7)
+**Vérifié le :** 2026-12-30 — non déployé (oauth-hub lot 7 d'abord). 438 tests backend OK ; 6/6 sous Node ; Chromium jetable contre la page construite, API et Keycloak simulés : 19 contrôles verts (attente, coupure réseau d'une lecture, plantage, arrêt, 502, tour perdu, page quittée, 390 px).
+
 ## Mise en service — chantier « failles » (2026-11-01)
 Les mentions « non déployé » ci-dessus datent d'avant cette mise en service. Image construite pendant
 que l'ancienne tournait, `scripts/app-test.sh` : 167 tests OK, puis `up -d --no-build` ; ports

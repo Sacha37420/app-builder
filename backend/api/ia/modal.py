@@ -24,7 +24,8 @@ choisis par le client commun selon l'état que rend oauth-hub) : la vue les rend
 `exc.as_dict()`. `lab_ai.py` reste copié à l'identique (sha256) : on n'en utilise que la
 classe publique `LabAIError` (et `status_view` pour `GET /api/ai-status/`).
 
-Délais : ce moteur ne suit pas les 55 + 55 s du gabarit. Son horloge est celle du tour
+Délais : l'interface joue ses tours en tâche de fond (api/ia/differe.py), sans horloge. Ce qui suit ne
+vaut que pour un `POST /api/chat/` tenu dans la requête (sans `differe`) : son horloge est celle du tour
 (`boucle.HORLOGE_S`, 90 s, sous les 120 s de gunicorn) ; `LAB_AI_WAIT_S` (90 ici) ne fait que
 plafonner l'attente d'un démarrage à froid à l'intérieur de ce tour. `LAB_AI_TIMEOUT_S` n'est
 lu que par `lab_ai.py`, qui ne sert ici qu'à `GET /api/ai-status/` (demande de clé, 15 s).
@@ -39,13 +40,17 @@ from django.conf import settings
 
 from .. import budget
 from ..lab_ai import LabAIError
-from . import fournisseurs
+from . import differe, fournisseurs
 
 log = logging.getLogger(__name__)
 
 SERVICE = 'chat'                 # nom du service de backend/lab-ai.json
 _HUB_TIMEOUT_S = 15              # oauth-hub : appel court, réseau interne
 _RETRY_CAP_S = 10.0              # attente maximale entre deux essais d'un modèle qui démarre
+# Tour en tâche de fond : ni l'un ni l'autre n'est un délai d'attente normal. Le premier borne un
+# modèle qui ne démarre jamais (les gabarits laissent 10 min), le second une connexion morte.
+DEMARRAGE_MAX_S = 900.0
+LECTURE_DIFFEREE_S = 900.0
 _MIN_ESSAI_S = 5.0               # en dessous, on ne relance pas un essai
 
 
@@ -56,6 +61,10 @@ def _reglage(nom, defaut):
 
 def application() -> str:
     return str(_reglage('LAB_AI_APP', getattr(settings, 'KEYCLOAK_CLIENT_ID', '') or ''))
+
+
+def adresse_hub() -> str:
+    return str(_reglage('LAB_AI_OAUTH_HUB_URL', 'http://oauth-hub-backend:8000')).rstrip('/')
 
 
 def _attente_max() -> float:
@@ -82,7 +91,7 @@ def cle(jeton_utilisateur: str) -> tuple[str, dict]:
     app = application()
     if not app or not isinstance(jeton_utilisateur, str) or not jeton_utilisateur:
         _echec('not_allowed', 'identité absente')
-    url = f"{str(_reglage('LAB_AI_OAUTH_HUB_URL', 'http://oauth-hub-backend:8000')).rstrip('/')}/api/ai/{app}/key"
+    url = f'{adresse_hub()}/api/ai/{app}/key'
     try:
         resp = http_requests.post(url, headers={'Authorization': f'Bearer {jeton_utilisateur}'},
                                   timeout=_HUB_TIMEOUT_S, allow_redirects=False)
@@ -128,11 +137,16 @@ def _depassement(resp) -> bool:
 
 
 def appeler(jeton_utilisateur: str, fiche: dict, systeme_stable: str, systeme_variable: str, messages: list,
-            outils: list | None, max_tokens: int, timeout: float, format_json=False) -> fournisseurs.Reponse:
+            outils: list | None, max_tokens: int, timeout: float, format_json=False,
+            suivi=None) -> fournisseurs.Reponse:
     """Un appel `chat/completions` à l'environnement Modal de l'utilisateur, borné par `timeout`
-    (le temps restant du tour). Même charge utile que Mistral/Albert, SANS `model` (I3 v4)."""
+    (le temps restant du tour) — ou, avec `suivi` (tour en tâche de fond, api/ia/differe.py), sans
+    horloge de tour : on attend le démarrage tant que quelqu'un attend la réponse. Même charge utile que Mistral/Albert, SANS `model` (I3 v4)."""
     debut = time.monotonic()
-    fin = debut + max(min(float(timeout), _attente_max() + _MIN_ESSAI_S), _MIN_ESSAI_S)
+    if suivi is None:
+        fin = debut + max(min(float(timeout), _attente_max() + _MIN_ESSAI_S), _MIN_ESSAI_S)
+    else:
+        fin = debut + DEMARRAGE_MAX_S
     payload = {'max_tokens': max_tokens,
                'messages': [{'role': 'system', 'content': systeme_stable + '\n\n' + systeme_variable}] + messages}
     if outils:
@@ -141,11 +155,13 @@ def appeler(jeton_utilisateur: str, fiche: dict, systeme_stable: str, systeme_va
     if format_json:
         payload['response_format'] = {'type': 'json_object'}
 
-    base, entetes = cle(jeton_utilisateur)
+    base, entetes = cle(suivi.jeton if suivi is not None else jeton_utilisateur)
     url = base + '/v1/chat/completions'
     delai = 1.0
     while True:
-        restant = fin - time.monotonic()
+        if suivi is not None and suivi.arrete():
+            differe.abandon()
+        restant = LECTURE_DIFFEREE_S if suivi is not None else fin - time.monotonic()
         try:
             resp = http_requests.post(url, headers=entetes, json=payload,
                                       timeout=(min(10, max(restant, 1)), max(restant, 1)),

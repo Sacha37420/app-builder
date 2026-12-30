@@ -5,7 +5,7 @@ d'outils ⇒ résultats et nouvel appel ; texte final ou `proposer_choix`
 (terminal) ⇒ fin du tour. Bornes (contrat v1, §7) :
 - au plus MAX_APPELS appels modèle par tour ;
 - au plus MAX_ECHECS `proposer_operations` refusés de suite ;
-- une horloge de tour (HORLOGE_S, sous les 120 s de gunicorn et du proxy) ;
+- une horloge de tour (HORLOGE_S, sous les 120 s de gunicorn et du proxy), sauf en tâche de fond ;
 - le contexte réévalué avant chaque appel d'après l'usage RÉEL du précédent.
 
 Les blocs d'outils ne sortent jamais du tour : l'historique renvoyé par
@@ -60,11 +60,13 @@ def outils_pour(fiche: dict) -> list | None:
 
 class _Tour:
 
-    def __init__(self, fiche, cle, spec, messages, base_version, debut):
+    def __init__(self, fiche, cle, spec, messages, base_version, debut, suivi=None):
+        self.suivi = suivi
         self.fiche, self.cle, self.spec = fiche, cle, spec
         self.conv = [dict(m) for m in messages]
         self.base_version = base_version
-        self.fin = debut + HORLOGE_S
+        # Tour en tâche de fond (`suivi`, api/ia/differe.py) : aucune horloge, MAX_APPELS borne seul.
+        self.fin = float('inf') if suivi is not None else debut + HORLOGE_S
         self.variable, self.index = systeme_variable(spec)
         self.outils = outils_pour(fiche)
         self.etat = outils_mod.EtatDuTour(spec)
@@ -84,7 +86,7 @@ class _Tour:
             # `cle` est ici le jeton Keycloak de l'utilisateur : la clé Modal est redemandée à
             # oauth-hub à chaque appel (api/ia/modal.py).
             r = modal.appeler(self.cle, self.fiche, REGLES, self.variable, conv, self.outils,
-                              sortie, restant, format_json=format_json is not None)
+                              sortie, restant, format_json=format_json is not None, suivi=self.suivi)
         elif self.fiche['provider'] == 'mistral':
             r = fournisseurs.appeler_mistral(self.cle, self.fiche, REGLES, self.variable, conv, self.outils,
                                              sortie, restant, format_json=format_json is not None)
@@ -180,11 +182,12 @@ class _Tour:
                 'usage': dict(self.usage), 'tool_results_tokens': self.etat.jetons_resultats}
 
 
-def tour(*, fiche: dict, cle: str, spec: dict, messages: list, base_version: str, debut: float | None = None) -> dict:
+def tour(*, fiche: dict, cle: str, spec: dict, messages: list, base_version: str, debut: float | None = None,
+         suivi=None) -> dict:
     """Joue un tour. Lève `fournisseurs.ErreurFournisseur` (ou `LabAIError`, moteur `modal`) si
     le PREMIER appel échoue ; une panne d'un appel suivant termine le tour avec ce qui a déjà
     été proposé."""
-    t = _Tour(fiche, cle, spec, messages, base_version, time.monotonic() if debut is None else debut)
+    t = _Tour(fiche, cle, spec, messages, base_version, time.monotonic() if debut is None else debut, suivi)
     try:
         if fiche.get('tools'):
             t.boucle()

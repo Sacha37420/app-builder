@@ -1,7 +1,8 @@
 import { Injectable, inject } from '@angular/core';
-import { HttpClient } from '@angular/common/http';
-import { Observable } from 'rxjs';
+import { HttpClient, HttpErrorResponse } from '@angular/common/http';
+import { Observable, Subscription } from 'rxjs';
 import { apiUrl } from './env';
+import { EtatModele } from '../shared/etat-modele/etat-modele';
 import {
   AppSpec, ChatMessage, AiProvider, PersistedChatMessage, PatchApplication, LabView, Livrables,
   ModelCatalogue, AiSettings, ChatContext, SpecGraph, ChatResponse, SpecOperation, OperationsApplied, OperationsTrial,
@@ -77,6 +78,56 @@ export class BuilderApiService {
       `${this.base}/api/chat/`,
       { app_id: appId, messages: messagesPourIa(messages), provider, model },
     );
+  }
+
+  /**
+   * Un tour avec l'IA du lab : joué par le serveur en tâche de fond, suivi par des lectures courtes, sans
+   * limite de durée (démarrage du modèle compris). Même réponse ou erreur que `chat()`. Se désabonner
+   * abandonne le tour côté serveur. Une lecture perdue (réseau, veille) est refaite pendant 2 min.
+   */
+  chatDiffere(appId: number, messages: ChatMessage[], provider: AiProvider, model: string): Observable<ChatResponse> {
+    return new Observable<ChatResponse>(sortie => {
+      let url = '';
+      let fini = false;
+      let echecs = 0;
+      let minuterie: ReturnType<typeof setTimeout> | undefined;
+      let lecture: Subscription | undefined;
+      const echouer = (e: HttpErrorResponse) => { fini = true; sortie.error(e); };
+      const lire = () => {
+        lecture = this.http.get<{ etat: string; statut: number; reponse: ChatResponse }>(url).subscribe({
+          next: r => {
+            echecs = 0;
+            if (r.etat !== 'fini') { minuterie = setTimeout(lire, 2_000); return; }
+            if (r.statut !== 200) { echouer(new HttpErrorResponse({ status: r.statut, error: r.reponse, url })); return; }
+            fini = true;
+            sortie.next(r.reponse);
+            sortie.complete();
+          },
+          error: (e: HttpErrorResponse) => {
+            if ((e.status === 0 || e.status >= 500) && ++echecs < 40) { minuterie = setTimeout(lire, 3_000); return; }
+            echouer(e);
+          },
+        });
+      };
+      const envoi = this.http.post<{ tour: string }>(
+        `${this.base}/api/chat/`,
+        { app_id: appId, messages: messagesPourIa(messages), provider, model, differe: true },
+      ).subscribe({
+        next: r => { url = `${this.base}/api/chat/tours/${encodeURIComponent(r.tour)}/`; lire(); },
+        error: echouer,
+      });
+      return () => {
+        clearTimeout(minuterie);
+        envoi.unsubscribe();
+        lecture?.unsubscribe();
+        if (url && !fini) this.http.delete(url).subscribe({ error: () => { /* le serveur abandonne seul */ } });
+      };
+    });
+  }
+
+  /** Où en est le modèle de l'IA du lab chez Modal (ne le réveille pas). */
+  modelRuntime(): Observable<EtatModele> {
+    return this.http.get<EtatModele>(`${this.base}/api/ai-runtime/`);
   }
 
   /** Applique une proposition (I4) ; 409 `version_perimee` si la spec a changé depuis. */
