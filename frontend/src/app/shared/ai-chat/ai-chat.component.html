@@ -19,6 +19,16 @@
   @if (provider() === 'modal') {
     <div class="chat-ai-status">
       <app-ai-status-banner />
+      @if (etatAffiche(); as e) {
+        <p class="etat-modele" [class]="'etat-modele ' + e.ton" role="status">
+          <span class="etat-point" aria-hidden="true"></span>
+          <span><strong>{{ e.titre }}</strong> — {{ e.detail }}
+            @if (e.ton === 'echec') {
+              <a href="https://modal.com/apps" target="_blank" rel="noopener noreferrer">Journaux chez Modal</a>
+            }
+          </span>
+        </p>
+      }
     </div>
   }
 
@@ -236,6 +246,12 @@
       <div class="message assistant loading">
         <div class="msg-role">Agent</div>
         <div class="typing-dots"><span></span><span></span><span></span></div>
+        @if (provider() === 'modal') {
+          <div class="attente-modele" role="status">
+            @if (attenteModele()) { <span>La réponse arrivera dès que le modèle sera prêt : rien à refaire.</span> }
+            <button type="button" (click)="arreterAttente()">Arrêter</button>
+          </div>
+        }
       </div>
     }
 

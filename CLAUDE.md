@@ -72,4 +72,6 @@ ticket (`gh issue create` depuis le terminal du projet, ou le bouton « Ticket �
   `api/tests/test_lab_ai_identite.py`) : ne jamais les modifier ici. Toute erreur de l'IA du lab est
   rendue par `LabAIError.as_dict()` ; le frontend l'affiche par `<app-ai-error>` et montre l'état par
   `<app-ai-status-banner>` (`GET /api/ai-status/`) — aucun libellé de lien écrit en dur.
+- **Un tour de l'IA du lab se joue en tâche de fond** (`backend/api/ia/differe.py`), en mémoire du processus :
+  ne pas monter `WEB_CONCURRENCY`, ne pas remettre d'horloge de tour (un démarrage à froid prend 3 à 4 min).
 - L'estimation de jetons (`backend/api/budget.py`) ne dépend d'aucun appel réseau.

@@ -1,5 +1,6 @@
 from django.urls import path
 from . import lab_ai
+from .ia.etat import runtime_view
 from .handoff import GraphView, HandoffKitView, HandoffSpecDetailView, HandoffSpecListView, LivrablesView
 from .mcp import McpInfoView, McpTokenDetailView, McpTokenListCreateView, McpView
 from .views import (
@@ -8,7 +9,7 @@ from .views import (
     AppSpecChatHistoryView,
     AppSpecPatchView, AppSpecPatchHistoryView, AppSpecPatchUndoView,
     AppSpecLabView, AppSpecOperationsView, AppSpecOperationsEssaiView,
-    AIChatView, AiKeysView, AiSettingsView, ChatEstimateView, ModelsView,
+    AIChatView, AiKeysView, ChatTourView, AiSettingsView, ChatEstimateView, ModelsView,
 )
 
 urlpatterns = [
@@ -30,9 +31,11 @@ urlpatterns = [
     path('models/',                  ModelsView.as_view()),
     path('chat/estimate/',           ChatEstimateView.as_view()),
     path('chat/',                    AIChatView.as_view()),
+    path('chat/tours/<str:tour>/',   ChatTourView.as_view()),
     path('ai-keys/',                 AiKeysView.as_view()),
     path('ai-settings/',             AiSettingsView.as_view()),
     path('ai-status/',               lab_ai.status_view),   # état de l'IA du lab (modal-ia I3 v7)
+    path('ai-runtime/',              runtime_view),         # où en est le modèle chez Modal
     path('mcp-tokens/',              McpTokenListCreateView.as_view()),
     path('mcp-tokens/<int:pk>/',     McpTokenDetailView.as_view()),
     path('mcp/info/',                McpInfoView.as_view()),

@@ -16,6 +16,7 @@ Aucun appel réseau : oauth-hub (I1.5) et l'endpoint Modal sont remplacés par u
 """
 import json
 import logging
+import time
 from types import SimpleNamespace
 from unittest import mock
 
@@ -23,14 +24,14 @@ import requests
 from django.test import override_settings
 
 from api import budget
-from api.ia import boucle, modal
+from api.ia import boucle, differe, modal
 from api.lab_ai import LabAIError
 from api.models import PatchApplication
 
 from .ia import OP_VALIDE, doubler_i3
 from .socle import Base, _spec_complete
 
-__all__ = ['ModalChatTests', 'ModalErreursTests', 'ModalReglagesTests', 'ModalEtatTests']
+__all__ = ['ModalChatTests', 'ModalErreursTests', 'ModalReglagesTests', 'ModalEtatTests', 'ModalRuntimeTests', 'ModalDiffereTests']
 
 HUB = 'http://faux-hub:8000'
 CLE_URL = f'{HUB}/api/ai/app-builder/key'
@@ -463,3 +464,161 @@ class ModalEtatTests(_ModalBase):
         data = json.loads(path.read_text(encoding='utf-8'))
         self.assertEqual(data['title'], 'App Builder')
         self.assertEqual(data['services'], [{'name': 'chat', 'kind': 'chat', 'model': 'qwen3-4b-instruct'}])
+
+
+# ═══ État du modèle chez Modal : GET /api/ai-runtime/ ════════════════════════════
+
+class ModalRuntimeTests(_ModalBase):
+    RELEVE = {'state': 'starting', 'phase': 'load', 'since': '2026-12-30T16:48:10+00:00', 'error': None}
+
+    def etat(self, reponse):
+        with mock.patch('api.ia.etat.http_requests.get', side_effect=[reponse]) as get:
+            resp = self.alice.get('/api/ai-runtime/')
+        self.assertEqual(resp.status_code, 200, resp.content)
+        self.assertEqual(resp['Cache-Control'], 'no-store')
+        return resp.json(), get
+
+    def test_releve_du_service_chat(self):
+        d, get = self.etat(Resp(200, {'app': 'app-builder', 'services': {'chat': self.RELEVE}, 'error_code': None,
+                                      'checked_at': '2026-12-30T16:50:00+00:00', 'refreshing': True}))
+        self.assertEqual({k: d[k] for k in self.RELEVE}, self.RELEVE)
+        self.assertEqual((d['refreshing'], d['error_code'], d['checked_at']), (True, None, '2026-12-30T16:50:00+00:00'))
+        self.assertIn('T', d['now'])
+        self.assertEqual(get.call_args.args[0], f'{HUB}/api/ai/app-builder/runtime')
+        self.assertEqual(get.call_args.kwargs['headers']['Authorization'], self.alice._credentials['HTTP_AUTHORIZATION'])
+        self.assertIs(get.call_args.kwargs['allow_redirects'], False)
+
+    def test_pas_encore_de_releve_ou_releve_en_echec(self):
+        d, _ = self.etat(Resp(200, {'services': None, 'error_code': None, 'refreshing': True}))
+        self.assertEqual((d['state'], d['refreshing']), (None, True))
+        d, _ = self.etat(Resp(200, {'services': None, 'error_code': 'credential_refused', 'refreshing': False}))
+        self.assertEqual((d['state'], d['error_code']), (None, 'credential_refused'))
+
+    def test_echecs_jamais_500_ni_adresse(self):
+        for reponse, code in ((Resp(409, {'code': 'not_ready', 'state': None}), 'not_ready'),
+                              (Resp(404, {'code': 'not_found'}), 'unavailable'),      # oauth-hub plus ancien
+                              (Resp(302, {}), 'unavailable'), (Resp(200, None, 'html'), 'unavailable'),
+                              (Resp(200, ['x']), 'unavailable'),
+                              (requests.ConnectionError(f'url: {HUB}'), 'unavailable')):
+            with self.subTest(code=code, reponse=reponse):
+                d, _ = self.etat(reponse)
+                self.assertEqual((d['state'], d['error_code']), (None, code))
+                self.assertNotIn('faux-hub', json.dumps(d))
+
+    def test_sans_jeton_refuse(self):
+        from rest_framework.test import APIClient
+        with mock.patch('api.ia.etat.http_requests.get') as get:
+            self.assertIn(APIClient().get('/api/ai-runtime/').status_code, (401, 403))
+        get.assert_not_called()
+
+
+# ═══ Tour en tâche de fond : plus de limite de 90 s ══════════════════════════════
+
+class ModalDiffereTests(_ModalBase):
+
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(differe._tours.clear)
+
+    def lancer(self, reseau, horloge=None):
+        """POST différé ; le fil garde les doublures jusqu'à la fin du test."""
+        horloge = horloge or Horloge()
+        for p in (mock.patch.object(modal.http_requests, 'post', side_effect=reseau),
+                  mock.patch.object(modal, 'time', SimpleNamespace(monotonic=horloge.monotonic, sleep=horloge.sleep))):
+            p.start()
+            self.addCleanup(p.stop)
+        resp = self.alice.post('/api/chat/', {**self.corps, 'differe': True}, format='json')
+        self.assertEqual(resp.status_code, 202, resp.content)
+        return f"/api/chat/tours/{resp.json()['tour']}/"
+
+    def attendre(self, url, client=None):
+        fin = time.monotonic() + 10
+        while time.monotonic() < fin:
+            r = (client or self.alice).get(url)
+            self.assertEqual(r.status_code, 200, r.content)
+            if r.json()['etat'] == 'fini':
+                return r.json()
+            time.sleep(0.02)
+        self.fail('tour jamais fini')
+
+    def test_demarrage_de_quatre_minutes_puis_reponse(self):
+        horloge = Horloge()
+        reseau = FauxReseau([Resp(503)] * 30 + [rep('Bonjour')])
+        d = self.attendre(self.lancer(reseau, horloge))
+        self.assertGreater(sum(horloge.sommeils), 240)            # bien au-delà des 90 s d'avant
+        self.assertEqual((d['statut'], d['reponse']['content']), (200, 'Bonjour'))
+        # Le temps laissé au modèle pour répondre n'est plus ce qui reste d'un tour.
+        self.assertTrue(all(kw['timeout'][1] == modal.LECTURE_DIFFEREE_S for kw in reseau.vers(CHAT_URL)))
+
+    def test_plusieurs_appels_lents(self):
+        horloge = Horloge()
+
+        def lent(url, **kw):
+            horloge.t += 80 if url == CHAT_URL else 0
+            return base(url, **kw)
+        base = FauxReseau([rep('', [('c1', 'verifier_spec', '{}')]), rep('', [('c2', 'verifier_spec', '{}')]), rep('Fini')])
+        with mock.patch.object(boucle, 'time', SimpleNamespace(monotonic=horloge.monotonic)):
+            d = self.attendre(self.lancer(lent, horloge))
+        self.assertEqual(d['reponse']['content'], 'Fini')
+        self.assertEqual(d['reponse']['usage']['calls'], 3)
+
+    def test_erreur_rendue_avec_son_statut(self):
+        d = self.attendre(self.lancer(FauxReseau(hub_reps=[Resp(409, {'code': 'budget_reached'})])))
+        self.assertEqual((d['statut'], d['reponse']['code']), (409, 'ai_budget'))
+
+    def test_modele_qui_ne_demarre_jamais_est_borne(self):
+        horloge = Horloge()
+        d = self.attendre(self.lancer(FauxReseau([Resp(503)] * 500), horloge))
+        self.assertEqual(d['reponse']['code'], 'ai_warming')
+        self.assertLessEqual(sum(horloge.sommeils), modal.DEMARRAGE_MAX_S)
+
+    def _bloque(self):
+        """Un modèle qui démarre sans fin : le fil tourne en 503 jusqu'à son arrêt."""
+        reseau = FauxReseau()
+        reseau.modal = mock.MagicMock()
+        reseau.modal.pop.side_effect = lambda i: (time.sleep(0.01), Resp(503))[1]
+        horloge = Horloge()
+        horloge.sleep = lambda s: None
+        return reseau, horloge
+
+    def test_abandon_arrete_les_appels(self):
+        reseau, horloge = self._bloque()
+        url = self.lancer(reseau, horloge)
+        suivi = differe._tours[url.split('/')[-2]]
+        self.assertEqual(self.alice.get(url).json(), {'etat': 'en_cours'})
+        self.assertEqual(self.alice.delete(url).status_code, 204)
+        fin = time.monotonic() + 5
+        while suivi.fini_a is None and time.monotonic() < fin:
+            time.sleep(0.02)
+        self.assertIsNotNone(suivi.fini_a)
+        self.assertEqual(self.alice.get(url).json()['code'], 'tour_perdu')
+
+    def test_plus_personne_n_attend(self):
+        suivi = differe.Suivi('a', 'j')
+        self.assertFalse(suivi.arrete())
+        suivi.vu -= differe.ABANDON_S + 1
+        self.assertTrue(suivi.arrete())
+
+    def test_jeton_rafraichi_par_la_lecture(self):
+        reseau, horloge = self._bloque()
+        url = self.lancer(reseau, horloge)
+        suivi = differe._tours[url.split('/')[-2]]
+        neuf = self.client_de('alice', exp=int(time.time()) + 999)
+        neuf.get(url)
+        self.assertEqual(f'Bearer {suivi.jeton}', neuf._credentials['HTTP_AUTHORIZATION'])
+        self.alice.delete(url)
+
+    def test_tour_d_autrui_introuvable(self):
+        reseau, horloge = self._bloque()
+        url = self.lancer(reseau, horloge)
+        bob = self.client_de('bob')
+        self.assertEqual(bob.get(url).status_code, 404)
+        bob.delete(url)
+        self.assertEqual(self.alice.get(url).json(), {'etat': 'en_cours'})
+        self.alice.delete(url)
+        self.assertEqual(self.alice.get('/api/chat/tours/inconnu/').status_code, 404)
+
+    def test_trop_de_tours(self):
+        with mock.patch.object(differe, 'MAX_EN_COURS', 0):
+            resp = self.alice.post('/api/chat/', {**self.corps, 'differe': True}, format='json')
+        self.assertEqual((resp.status_code, resp.json()['code']), (502, 'ai_unavailable'))

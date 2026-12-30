@@ -1,4 +1,4 @@
-import { Component, inject, signal, computed, effect, ViewChild, ElementRef, AfterViewChecked, OnInit } from '@angular/core';
+import { Component, inject, signal, computed, effect, untracked, ViewChild, ElementRef, AfterViewChecked, OnInit, OnDestroy } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { HttpErrorResponse } from '@angular/common/http';
@@ -11,6 +11,7 @@ import {
 } from '../../models/app-spec.model';
 import { messageHttp } from '../../core/http-error';
 import { AiErrorComponent } from '../lab-ai/ai-error.component';
+import { EtatModele, afficher, demarre, plantePendant } from '../etat-modele/etat-modele';
 import { AiStatusBannerComponent } from '../lab-ai/ai-status-banner.component';
 
 type DisplayMessage = PersistedChatMessage;
@@ -47,7 +48,7 @@ const STARTER_PROMPTS = [
   templateUrl: './ai-chat.component.html',
   styleUrl: './ai-chat.component.scss',
 })
-export class AiChatComponent implements AfterViewChecked, OnInit {
+export class AiChatComponent implements AfterViewChecked, OnInit, OnDestroy {
   @ViewChild('messagesEl')  messagesEl?:  ElementRef<HTMLDivElement>;
   @ViewChild('chatInputEl') chatInputEl?: ElementRef<HTMLTextAreaElement>;
 
@@ -63,6 +64,15 @@ export class AiChatComponent implements AfterViewChecked, OnInit {
    *  `<app-ai-error>`, phrase ET texte du lien venant du backend — aucun libellé de lien écrit ici. */
   aiError     = signal<unknown>(null);
   showSettings  = signal(false);
+
+  /** État du modèle de l'IA du lab chez Modal : relevé à l'ouverture, puis suivi pendant un envoi. */
+  etatModele = signal<EtatModele | null>(null);
+  readonly etatAffiche = computed(() => (this.provider() === 'modal' ? afficher(this.etatModele()) : null));
+  /** Un envoi attend que le modèle soit prêt. */
+  readonly attenteModele = computed(() => this.loading() && this.provider() === 'modal' && demarre(this.etatModele()));
+  private envoi?: Subscription;
+  private releve?: Subscription;
+  private minuterieReleve?: ReturnType<typeof setTimeout>;
 
   /** Réglages de l'IA (fournisseurs, clés configurées ou non, préférences) : serveur, partagés avec la page /ia. */
   ai = inject(AiSettingsService);
@@ -99,6 +109,10 @@ export class AiChatComponent implements AfterViewChecked, OnInit {
   readonly nombre = nombre;
 
   private shouldScroll = false;
+  private sessionEnvoi = -1;
+  private texteEnvoye = '';
+  private debutEnvoi = 0;
+  private erreurAvant: string | null = null;
   /** Numéro de la mesure la plus récente : une réponse d'estimation plus ancienne est ignorée. */
   private mesureSeq = 0;
 
@@ -106,9 +120,15 @@ export class AiChatComponent implements AfterViewChecked, OnInit {
     // Recharge le chat depuis le state (lui-même alimenté par le backend) à chaque changement de spec
     effect(() => {
       const _sid = this.state.specSessionId();
+      if (_sid !== this.sessionEnvoi) this.abandonner();   // une autre spec : la réponse n'y a pas sa place
       this.messages.set(this.state.chatHistory() as DisplayMessage[]);
       this.error.set(''); this.aiError.set(null);
       this.selectedChoices.set(new Set());
+    });
+
+    // IA du lab choisie : un premier relevé dit si le modèle est éteint, prêt ou en panne.
+    effect(() => {
+      if (this.provider() === 'modal') untracked(() => this.relever());
     });
 
     // Estime le contexte dès que change ce qui partirait : spec, fournisseur, modèle, messages, brouillon.
@@ -135,6 +155,56 @@ export class AiChatComponent implements AfterViewChecked, OnInit {
 
   ngOnInit(): void {
     this.ai.load();
+  }
+
+  ngOnDestroy(): void {
+    this.abandonner();
+    clearTimeout(this.minuterieReleve);
+    this.releve?.unsubscribe();
+  }
+
+  // ── État du modèle chez Modal ──────────────────────────────────────────────
+
+  /** Un relevé, puis le suivant tant qu'il se rafraîchit ou qu'un envoi attend une réponse. */
+  private relever(): void {
+    clearTimeout(this.minuterieReleve);
+    this.releve?.unsubscribe();
+    this.releve = this.api.modelRuntime().subscribe({
+      next: e => {
+        this.etatModele.set(e);
+        if (this.loading() && plantePendant(e, this.erreurAvant, Date.now() - this.debutEnvoi)) {
+          this.arreterAttente();
+          this.error.set('Le modèle a planté au démarrage (cause en tête du chat) : envoi arrêté, votre message est dans la saisie.');
+        }
+        this.releverPlusTard(e.refreshing ? 3_000 : 8_000, e.refreshing);
+      },
+      error: () => this.releverPlusTard(8_000, false),   // l'état est un confort : le chat continue sans
+    });
+  }
+
+  private releverPlusTard(delai: number, enCours: boolean): void {
+    if (this.provider() !== 'modal' || !(enCours || this.loading())) return;
+    this.minuterieReleve = setTimeout(() => this.relever(), delai);
+  }
+
+  /** Arrête l'envoi en cours, côté serveur compris. */
+  private abandonner(): void {
+    this.envoi?.unsubscribe();
+    this.envoi = undefined;
+    this.loading.set(false);
+  }
+
+  /** Bouton « Arrêter d'attendre » : le message revient dans la saisie. */
+  arreterAttente(): void {
+    this.abandonner();
+    this.reprendreMessage(this.texteEnvoye);
+  }
+
+  private reprendreMessage(text: string): void {
+    const msgs = this.messages();
+    const dernier = msgs[msgs.length - 1];
+    if (dernier?.role === 'user' && dernier.content === text) this.messages.set(msgs.slice(0, -1));
+    this.inputText.set(text);
   }
 
   /** Libellé d'un modèle dans la liste : un modèle sans outils passe par une sortie structurée (moins sûre). */
@@ -238,12 +308,19 @@ export class AiChatComponent implements AfterViewChecked, OnInit {
     this.loading.set(true);
     this.error.set(''); this.aiError.set(null);
     this.shouldScroll = true;
+    this.sessionEnvoi = this.state.specSessionId();
+    this.texteEnvoye = text;
+    this.debutEnvoi = Date.now();
+    this.erreurAvant = this.etatModele()?.error ?? null;
     const provider = this.provider();
     const model = this.activeModel;
+    if (provider === 'modal') this.relever();
 
     // Le serveur lit la spec en base (I4 : `app_id`) : ce qui est en attente est enregistré d'abord.
-    this.state.ensureSaved().pipe(
-      switchMap(id => this.api.chat(id, this.historyForAi(this.messages()), provider, model)),
+    this.envoi = this.state.ensureSaved().pipe(
+      switchMap(id => provider === 'modal'
+        ? this.api.chatDiffere(id, this.historyForAi(this.messages()), provider, model)
+        : this.api.chat(id, this.historyForAi(this.messages()), provider, model)),
     ).subscribe({
       next: res => {
         const updated: DisplayMessage[] = [...this.messages(), {
@@ -258,22 +335,23 @@ export class AiChatComponent implements AfterViewChecked, OnInit {
         this.messages.set(updated);
         this._persistChat(updated);
         this.loading.set(false);
+        if (provider === 'modal') this.relever();
         this.shouldScroll = true;
       },
       error: (err: HttpErrorResponse) => {
         const corps = err.error;
+        // Le serveur d'App Builder lui-même a lâché (redémarrage, coupure) : ce n'est pas le modèle.
+        const serveurCoupe = corps?.code === 'tour_perdu'
+          || ([0, 502, 503, 504].includes(err.status) && typeof corps?.code !== 'string');
         if (corps?.context) { this.mesureSeq++; this.contexte.set(corps.context); }
         if (corps?.code === 'key_not_configured') this.ai.load(true);
         // IA du lab (moteur `modal`) : tout corps `ai_*` est rendu par <app-ai-error> ; aucun
         // tour n'a abouti, le message revient dans la saisie pour être renvoyé tel quel.
         const iaDuLab = typeof corps?.code === 'string' && corps.code.startsWith('ai_');
         this.aiError.set(iaDuLab ? corps : null);
-        if (err.status === 413 || err.status === 400 || iaDuLab || this.state.savedId() === null) {
+        if (err.status === 413 || err.status === 400 || iaDuLab || serveurCoupe || this.state.savedId() === null) {
           // Rien n'est parti : le message refusé quitte la liste et son texte revient dans la saisie.
-          const msgs = this.messages();
-          const dernier = msgs[msgs.length - 1];
-          if (dernier?.role === 'user' && dernier.content === text) this.messages.set(msgs.slice(0, -1));
-          this.inputText.set(text);
+          this.reprendreMessage(text);
         }
         if (err.status === 413) {
           this.error.set(corps?.error ?? 'Cet envoi ne tient pas dans le modèle choisi.');
@@ -281,10 +359,14 @@ export class AiChatComponent implements AfterViewChecked, OnInit {
           this.error.set("La spécification n'a pas pu être enregistrée : corrigez-la avant d'interroger l'agent.");
         } else if (iaDuLab) {
           this.error.set('');      // <app-ai-error> affiche la phrase et, s'il y en a un, le lien
+        } else if (serveurCoupe) {
+          this.error.set("Le serveur d'App Builder n'a pas répondu (redémarrage ou coupure) : ce n'est pas le modèle. "
+            + 'Votre message est dans la saisie, renvoyez-le.');
         } else {
           this.error.set(`Erreur : ${corps?.error ?? corps?.detail ?? messageHttp(err.status)}`);
         }
         this.loading.set(false);
+        if (provider === 'modal') this.relever();
         this.shouldScroll = true;
       },
     });
