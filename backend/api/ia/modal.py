@@ -138,7 +138,7 @@ def _depassement(resp) -> bool:
 
 def appeler(jeton_utilisateur: str, fiche: dict, systeme_stable: str, systeme_variable: str, messages: list,
             outils: list | None, max_tokens: int, timeout: float, format_json=False,
-            suivi=None) -> fournisseurs.Reponse:
+            suivi=None, imposer=False) -> fournisseurs.Reponse:
     """Un appel `chat/completions` à l'environnement Modal de l'utilisateur, borné par `timeout`
     (le temps restant du tour) — ou, avec `suivi` (tour en tâche de fond, api/ia/differe.py), sans
     horloge de tour : on attend le démarrage tant que quelqu'un attend la réponse. Même charge utile que Mistral/Albert, SANS `model` (I3 v4)."""
@@ -151,7 +151,8 @@ def appeler(jeton_utilisateur: str, fiche: dict, systeme_stable: str, systeme_va
                'messages': [{'role': 'system', 'content': systeme_stable + '\n\n' + systeme_variable}] + messages}
     if outils:
         payload['tools'] = outils
-        payload['tool_choice'] = 'auto'
+        # Imposé (api/ia/direct.py) : la grammaire du serveur garantit un appel aux arguments conformes.
+        payload['tool_choice'] = 'required' if imposer else 'auto'
     if format_json:
         payload['response_format'] = {'type': 'json_object'}
 
@@ -179,6 +180,10 @@ def appeler(jeton_utilisateur: str, fiche: dict, systeme_stable: str, systeme_va
         if resp.status_code != 200:
             if _depassement(resp):
                 raise fournisseurs.ErreurFournisseur(413, '', depassement=True) from None
+            if resp.status_code == 400 and payload.get('tool_choice') == 'required':
+                log.warning('IA modal : appel d’outil imposé refusé par le serveur, reprise en automatique.')
+                payload['tool_choice'] = 'auto'
+                continue
             _echec('unavailable', f'service {SERVICE}', resp.status_code)
         try:
             donnees = resp.json()

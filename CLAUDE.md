@@ -64,6 +64,10 @@ ticket (`gh issue create` depuis le terminal du projet, ou le bouton « Ticket �
 - **Aucun test n'appelle une IA** : Anthropic, Mistral, Albert et l'IA du lab (Modal, par oauth-hub)
   sont simulés ; les jetons sont de vrais RS256 signés localement qui traversent
   `KeycloakJWTAuthentication`.
+- **Le moteur `modal` a sa propre conduite** (`backend/api/ia/direct.py`, lot 21) : c'est un modèle de 4B.
+  Il ne reçoit ni `REGLES` ni `proposer_operations`, mais des outils par intention, avec appel d'outil
+  imposé. Ce qui est vérifiable (noms, types, références) se corrige dans la traduction, jamais par une
+  consigne de plus. Une proposition `auto: true` est appliquée par l'interface ; jamais une suppression.
 - **Deux sortes d'IA pour le chat** (exception voulue au chantier modal-ia du 2026-12-12) : les clés
   personnelles Claude, Mistral et Albert restent au coffre d'App Builder ; le moteur `modal` est l'IA
   du lab, dans le compte Modal de l'utilisateur, clé remise par oauth-hub à chaque appel

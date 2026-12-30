@@ -24,15 +24,16 @@ import requests
 from django.test import override_settings
 
 from api import budget
-from api.ia import boucle, differe, modal
+from api.ia import boucle, differe, direct, modal
 from api.lab_ai import LabAIError
 from api.models import PatchApplication
 
-from .ia import OP_VALIDE, doubler_i3
+from .ia import doubler_i3
 from .socle import Base, _spec_complete
 
 __all__ = ['ModalChatTests', 'ModalErreursTests', 'ModalReglagesTests', 'ModalEtatTests', 'ModalRuntimeTests', 'ModalDiffereTests']
 
+PRODUIT = {'nom': 'Produit', 'champs': [{'nom': 'poids', 'type': 'decimal'}]}
 HUB = 'http://faux-hub:8000'
 CLE_URL = f'{HUB}/api/ai/app-builder/key'
 BASE_MODAL = 'https://alice--lab-app-builder-chat.modal.run'
@@ -147,16 +148,16 @@ class ModalChatTests(_ModalBase):
 
     def test_un_tour_d_outil_avec_un_faux_endpoint(self):
         reseau = FauxReseau([
-            rep('', [('m1', 'lire_elements', json.dumps({'section': 'modeles', 'noms': ['Produit']}))]),
-            rep('', [('m2', 'proposer_operations', json.dumps({'operations': [OP_VALIDE]}))]),
-            rep('Le prix est proposé.'),
+            rep('', [('m1', 'ecrire_modeles', json.dumps({'modeles': [PRODUIT]}))]),
+            rep('', [('m2', 'ecrire_api', json.dumps({'modeles': ['Produit'], 'operations': ['lister']}))]),
+            rep('Le poids est ajouté.'),
         ])
         resp = self.chat(reseau)
         self.assertEqual(resp.status_code, 200, resp.content)
         d = resp.json()
         self.assertEqual((d['provider'], d['model']), ('modal', 'modal-code'))
-        self.assertEqual(d['content'], 'Le prix est proposé.')
-        self.assertEqual(d['proposal']['operations'], [OP_VALIDE])
+        self.assertEqual(d['content'], 'Le poids est ajouté.')
+        self.assertEqual(d['proposal']['operations'][0]['cible'], {'type': 'modele', 'nom': 'Produit'})
         self.assertEqual(d['usage']['calls'], 3)
         self.assertFalse(PatchApplication.objects.filter(app_id=self.app_id).exists())
 
@@ -170,7 +171,7 @@ class ModalChatTests(_ModalBase):
             self.assertNotIn('data', kw)
             self.assertIs(kw['allow_redirects'], False)
 
-        # Modal : en-têtes du proxy, pas de `model`, mêmes outils que Mistral/Albert.
+        # Modal : en-têtes du proxy, pas de `model`, outils du mode direct (api/ia/direct.py).
         appels = reseau.vers(CHAT_URL)
         self.assertEqual(len(appels), 3)
         for kw in appels:
@@ -180,14 +181,13 @@ class ModalChatTests(_ModalBase):
             self.assertNotIn('model', kw['json'])
             self.assertLessEqual(kw['json']['max_tokens'], 4_096)
         p1 = appels[0]['json']
-        self.assertEqual(p1['tool_choice'], 'auto')
-        self.assertEqual({t['function']['name'] for t in p1['tools']},
-                         {'lire_elements', 'proposer_operations', 'proposer_choix', 'verifier_spec'})
+        self.assertEqual(p1['tool_choice'], 'required')
+        self.assertEqual({t['function']['name'] for t in p1['tools']}, direct.NOMS)
         self.assertEqual(p1['messages'][0]['role'], 'system')
         p2 = appels[1]['json']['messages']
         self.assertEqual(p2[-2]['role'], 'assistant')
         self.assertEqual(p2[-2]['tool_calls'][0]['id'], 'm1')
-        self.assertEqual((p2[-1]['role'], p2[-1]['tool_call_id'], p2[-1]['name']), ('tool', 'm1', 'lire_elements'))
+        self.assertEqual((p2[-1]['role'], p2[-1]['tool_call_id'], p2[-1]['name']), ('tool', 'm1', 'ecrire_modeles'))
         self.assertIn('Produit', p2[-1]['content'])
         self.sans_secret(resp)
 
@@ -200,15 +200,15 @@ class ModalChatTests(_ModalBase):
         self.assertEqual((dernier['role'], dernier['tool_call_id']), ('tool', 'm1'))
         self.assertIn('illisibles', dernier['content'])
 
-    def test_au_plus_six_appels_par_tour(self):
-        reseau = FauxReseau([rep('', [(f'l{i}', 'lire_elements', json.dumps({'section': 'modeles', 'noms': []}))])
-                             for i in range(10)])
+    def test_nombre_d_appels_borne_par_tour(self):
+        reseau = FauxReseau([rep('', [(f'l{i}', 'ecrire_modeles', json.dumps({'modeles': [PRODUIT]}))])
+                             for i in range(12)])
         resp = self.chat(reseau)
         self.assertEqual(resp.status_code, 200, resp.content)
         d = resp.json()
-        self.assertEqual(len(reseau.vers(CHAT_URL)), boucle.MAX_APPELS)
-        self.assertEqual(len(reseau.vers(CLE_URL)), boucle.MAX_APPELS)
-        self.assertEqual(d['usage']['calls'], 6)
+        self.assertEqual(len(reseau.vers(CHAT_URL)), boucle.MAX_APPELS_DIRECT)
+        self.assertEqual(len(reseau.vers(CLE_URL)), boucle.MAX_APPELS_DIRECT)
+        self.assertEqual(d['usage']['calls'], boucle.MAX_APPELS_DIRECT)
         self.assertIn("limite d'étapes", d['content'])
 
     def test_modele_qui_demarre_503_puis_reponse(self):
@@ -221,12 +221,12 @@ class ModalChatTests(_ModalBase):
         self.assertEqual(len(reseau.vers(CLE_URL)), 1)     # une clé par appel du modèle, pas par essai
 
     def test_panne_apres_un_premier_appel_termine_le_tour(self):
-        reseau = FauxReseau([rep('', [('o1', 'proposer_operations', json.dumps({'operations': [OP_VALIDE]}))]),
+        reseau = FauxReseau([rep('', [('o1', 'ecrire_modeles', json.dumps({'modeles': [PRODUIT]}))]),
                              Resp(500, text=f'erreur interne {KEY_SECRET}')])
         resp = self.chat(reseau)
         self.assertEqual(resp.status_code, 200, resp.content)
         d = resp.json()
-        self.assertEqual(d['proposal']['operations'], [OP_VALIDE])
+        self.assertEqual(len(d['proposal']['operations']), 1)
         self.assertIn("Le service d'IA est indisponible", d['content'])
         self.sans_secret(resp)
 

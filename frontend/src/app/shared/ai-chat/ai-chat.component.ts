@@ -335,6 +335,7 @@ export class AiChatComponent implements AfterViewChecked, OnInit, OnDestroy {
         this.messages.set(updated);
         this._persistChat(updated);
         this.loading.set(false);
+        if (res.proposal?.auto) this.apply(updated.length - 1);
         if (provider === 'modal') this.relever();
         this.shouldScroll = true;
       },
@@ -378,7 +379,7 @@ export class AiChatComponent implements AfterViewChecked, OnInit, OnDestroy {
     const msg = this.messages()[msgIndex];
     const p = msg?.proposal;
     if (!p || this.patchBusy() || msg.proposal_state !== 'proposed') return;
-    if (p.erreurs?.length) return;
+    if (!p.operations.length) return;   // refus partiel : les opérations valides s'appliquent seules
     if (p.resume?.destructive
         && !confirm('Cette proposition retire, renomme ou raccourcit des éléments de la spécification. '
           + "L'appliquer quand même ? (annulable juste après)")) return;
@@ -425,7 +426,8 @@ export class AiChatComponent implements AfterViewChecked, OnInit, OnDestroy {
 
   /** Après un refus du serveur : renvoie les erreurs à l'agent, pour qu'il corrige sa proposition. */
   askFix(msgIndex: number): void {
-    const erreurs = this.messages()[msgIndex]?.proposal_errors ?? [];
+    const msg = this.messages()[msgIndex];
+    const erreurs = msg?.proposal_errors?.length ? msg.proposal_errors : msg?.proposal?.erreurs ?? [];
     this.inputText.set(`Ta proposition a été refusée par le serveur :\n- ${erreurs.join('\n- ')}\nCorrige-la.`);
     this.send();
   }

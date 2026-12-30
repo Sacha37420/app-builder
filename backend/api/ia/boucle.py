@@ -16,12 +16,13 @@ import time
 
 from .. import budget, conformite, lecture, patching
 from ..lab_ai import LabAIError
-from . import fournisseurs, modal, outils as outils_mod
+from . import direct, fournisseurs, modal, outils as outils_mod
 from .prompt import REGLES, bloc_variable
 
 log = logging.getLogger(__name__)
 
 MAX_APPELS = 6
+MAX_APPELS_DIRECT = 10     # petit modèle : plusieurs appels d'outils courts plutôt qu'un gros
 MAX_ECHECS = 3
 HORLOGE_S = 90.0
 MIN_RESTANT_S = 10.0     # en dessous, on ne lance pas un appel de plus
@@ -39,11 +40,16 @@ _ECHECS = ("Mes propositions ont été refusées {n} fois de suite par la vérif
            "je m'arrête là pour ce message. Dernières erreurs : {erreurs}")
 
 
-def systeme_variable(spec: dict) -> tuple[str, str]:
+def systeme_variable(spec: dict, fiche: dict | None = None) -> tuple[str, str]:
     """(bloc variable, index) pour cette spec."""
     index = lecture.index_spec(spec)
     blocages = [b.get('message', '') for b in conformite.blocages(spec) if isinstance(b, dict)]
-    return bloc_variable(index, blocages), index
+    bloc = direct.bloc_variable if (fiche or {}).get('direct') else bloc_variable
+    return bloc(index, blocages), index
+
+
+def regles_pour(fiche: dict) -> str:
+    return direct.REGLES if fiche.get('direct') else REGLES
 
 
 def anthropique(fiche: dict) -> bool:
@@ -53,6 +59,8 @@ def anthropique(fiche: dict) -> bool:
 def outils_pour(fiche: dict) -> list | None:
     if not fiche.get('tools'):
         return None
+    if fiche.get('direct'):
+        return direct.declarer()
     if anthropique(fiche):
         return outils_mod.pour_anthropic(strict=fiche.get('strict', True))
     return outils_mod.pour_mistral()     # format `function` commun aux compatibles OpenAI
@@ -67,9 +75,11 @@ class _Tour:
         self.base_version = base_version
         # Tour en tâche de fond (`suivi`, api/ia/differe.py) : aucune horloge, MAX_APPELS borne seul.
         self.fin = float('inf') if suivi is not None else debut + HORLOGE_S
-        self.variable, self.index = systeme_variable(spec)
+        self.variable, self.index = systeme_variable(spec, fiche)
+        self.regles = regles_pour(fiche)
         self.outils = outils_pour(fiche)
-        self.etat = outils_mod.EtatDuTour(spec)
+        self.direct = bool(fiche.get('direct'))
+        self.etat = direct.EtatDirect(spec, self.conv) if self.direct else outils_mod.EtatDuTour(spec)
         self.usage = {'calls': 0, 'input_tokens': 0, 'output_tokens': 0, 'cache_read_tokens': 0}
         self.client = fournisseurs.client_anthropic(cle) if anthropique(fiche) else None
         self.textes = []
@@ -80,18 +90,19 @@ class _Tour:
         restant = self.fin - time.monotonic()
         sortie = budget.sortie(self.fiche)
         if anthropique(self.fiche):
-            r = fournisseurs.appeler_anthropic(self.client, self.fiche, REGLES, self.variable, conv, self.outils,
+            r = fournisseurs.appeler_anthropic(self.client, self.fiche, self.regles, self.variable, conv, self.outils,
                                                sortie, restant, format_json=format_json)
         elif self.fiche['provider'] == 'modal':
             # `cle` est ici le jeton Keycloak de l'utilisateur : la clé Modal est redemandée à
             # oauth-hub à chaque appel (api/ia/modal.py).
-            r = modal.appeler(self.cle, self.fiche, REGLES, self.variable, conv, self.outils,
-                              sortie, restant, format_json=format_json is not None, suivi=self.suivi)
+            r = modal.appeler(self.cle, self.fiche, self.regles, self.variable, conv, self.outils,
+                              sortie, restant, format_json=format_json is not None, suivi=self.suivi,
+                              imposer=self.direct)
         elif self.fiche['provider'] == 'mistral':
-            r = fournisseurs.appeler_mistral(self.cle, self.fiche, REGLES, self.variable, conv, self.outils,
+            r = fournisseurs.appeler_mistral(self.cle, self.fiche, self.regles, self.variable, conv, self.outils,
                                              sortie, restant, format_json=format_json is not None)
         else:
-            r = fournisseurs.appeler_openai(self.fiche['provider'], self.cle, self.fiche, REGLES, self.variable,
+            r = fournisseurs.appeler_openai(self.fiche['provider'], self.cle, self.fiche, self.regles, self.variable,
                                             conv, self.outils, sortie, restant, format_json=format_json is not None)
         self.usage['calls'] += 1
         for k in ('input_tokens', 'output_tokens', 'cache_read_tokens'):
@@ -107,7 +118,7 @@ class _Tour:
     def boucle(self):
         derniere = None
         while True:
-            if self.usage['calls'] >= MAX_APPELS:
+            if self.usage['calls'] >= (MAX_APPELS_DIRECT if self.direct else MAX_APPELS):
                 self.avis = _BORNE
                 break
             if self.usage['calls'] and self.fin - time.monotonic() < MIN_RESTANT_S:
@@ -118,7 +129,10 @@ class _Tour:
                 break
             r = self.appeler(self.conv)
             derniere = r
-            if r.texte:
+            if self.direct and r.arret == 'fin' and not r.appels and r.texte:
+                # Texte libre malgré l'appel imposé (serveur qui ne sait pas l'imposer) : même contrôle.
+                r = fournisseurs.en_appel(r, 'repondre', {'message': r.texte})
+            elif r.texte:
                 self.textes.append(r.texte)
             if r.arret == 'refus':
                 self.avis = _REFUS
@@ -129,6 +143,8 @@ class _Tour:
             if r.arret != 'outils' or not r.appels:
                 break
             resultats = []
+            if self.direct:
+                self.etat.echec_du_lot = False
             for a in r.appels:
                 if a.illisible:
                     contenu, erreur = outils_mod.compact({'error': 'arguments', 'detail': 'Arguments JSON illisibles.'}), True
@@ -144,7 +160,7 @@ class _Tour:
             else:
                 self.conv.extend(fournisseurs.resultats_mistral(resultats))
             self._derniers_resultats = sum(budget.estimer_jetons(c) for _i, _n, c, _e in resultats)
-            if self.etat.choix is not None:
+            if self.etat.choix is not None or getattr(self.etat, 'reponse', None):
                 break
             if self.etat.echecs_consecutifs >= MAX_ECHECS:
                 self.avis = _ECHECS.format(n=self.etat.echecs_consecutifs,
@@ -169,11 +185,11 @@ class _Tour:
     def resultat(self) -> dict:
         proposition = self.etat.proposition(self.base_version)
         choix = self.etat.choix
-        contenu = self.textes[-1] if self.textes else ''
+        contenu = getattr(self.etat, 'reponse', None) or (self.textes[-1] if self.textes else '')
         if not contenu and choix:
             contenu = choix['question']
         if not contenu and proposition and proposition['operations']:
-            contenu = 'Je propose : ' + (proposition['resume'].get('texte') or 'des modifications') + '.'
+            contenu = ('C’est fait : ' if proposition.get('auto') else 'Je propose : ') + (proposition['resume'].get('texte') or 'des modifications') + '.'
         if self.avis:
             contenu = (contenu + '\n\n' + self.avis).strip()
         if self.tronque:
@@ -205,8 +221,8 @@ def tour(*, fiche: dict, cle: str, spec: dict, messages: list, base_version: str
 
 
 def mesure(fiche: dict, spec: dict, messages: list, retires: int = 0) -> dict:
-    variable, index = systeme_variable(spec)
+    variable, index = systeme_variable(spec, fiche)
     outils = outils_pour(fiche)
-    return budget.mesurer(fiche, REGLES + '\n\n' + variable, index, messages, budget.sortie(fiche), retires,
+    return budget.mesurer(fiche, regles_pour(fiche) + '\n\n' + variable, index, messages, budget.sortie(fiche), retires,
                           outils=outils, index=index, reserve_outils=budget.RESERVE_OUTILS if outils else 0)
 
