@@ -1082,6 +1082,14 @@ def annuler(application: PatchApplication) -> None:
             raise AnnulationImpossible('Ce patch a déjà été annulé.')
         if derniere is None or derniere.pk != application.pk:
             raise AnnulationImpossible("Seul le dernier patch appliqué peut être annulé.")
+        # Spec écrite depuis par un autre chemin que l'historique (PUT de l'éditeur…) : rendre
+        # l'instantané effacerait ces modifications sans trace. Repère : la dernière écriture
+        # faite par l'historique (ce patch, ou l'annulation d'un patch plus récent).
+        reperes = [application.created_at, *app.patch_applications.filter(
+            pk__gt=application.pk, undone_at__isnull=False).values_list('undone_at', flat=True)]
+        if app.updated_at > max(reperes):
+            raise AnnulationImpossible("La spécification a été modifiée depuis ce patch : l'annuler "
+                                       "effacerait ces modifications. Relisez-la.")
         _enregistrer(app, application.snapshot_before, restauration=True)
         application.undone_at = timezone.now()
         application.save(update_fields=['undone_at'])
